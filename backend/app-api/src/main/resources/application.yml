@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: saajhakhata-api
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/saajhakhata}
+    username: ${SPRING_DATASOURCE_USERNAME:saajhakhata}
+    password: ${SPRING_DATASOURCE_PASSWORD:saajhakhata_dev_password}
+  flyway:
+    enabled: false # Enabled in PR 2 when migrations are added
+  data:
+    redis:
+      host: ${SPRING_REDIS_HOST:localhost}
+      port: ${SPRING_REDIS_PORT:6379}
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized

@@ -1,0 +1,326 @@
+package `in`.saajhakhata.app.sync
+
+import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
+import `in`.saajhakhata.app.data.local.dao.DebtorDao
+import `in`.saajhakhata.app.data.local.dao.ItemDao
+import `in`.saajhakhata.app.data.local.dao.LedgerEntryDao
+import `in`.saajhakhata.app.data.local.dao.SyncMutationDao
+import `in`.saajhakhata.app.data.local.dao.SyncStateDao
+import `in`.saajhakhata.app.data.local.entity.DebtorEntity
+import `in`.saajhakhata.app.data.local.entity.ItemEntity
+import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
+import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
+import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
+import `in`.saajhakhata.app.network.api.SyncApiService
+import `in`.saajhakhata.app.network.model.DebtorSnapshotDto
+import `in`.saajhakhata.app.network.model.EntrySnapshotDto
+import `in`.saajhakhata.app.network.model.ItemSnapshotDto
+import `in`.saajhakhata.app.network.model.MutationResultDto
+import `in`.saajhakhata.app.network.model.PullResponse
+import `in`.saajhakhata.app.network.model.PushResponse
+import `in`.saajhakhata.app.network.model.SnapshotResponse
+import `in`.saajhakhata.app.network.model.SyncEventDto
+import `in`.saajhakhata.app.session.SessionManager
+import `in`.saajhakhata.app.util.UuidV7
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import retrofit2.Response
+import java.util.UUID
+
+class SyncEngineTest {
+
+    private val database = mockk<SaajhaKhataDatabase>()
+    private val mutationDao = mockk<SyncMutationDao>(relaxed = true)
+    private val ledgerEntryDao = mockk<LedgerEntryDao>(relaxed = true)
+    private val itemDao = mockk<ItemDao>(relaxed = true)
+    private val debtorDao = mockk<DebtorDao>(relaxed = true)
+    private val syncStateDao = mockk<SyncStateDao>(relaxed = true)
+    private val syncApiService = mockk<SyncApiService>()
+    private val sessionManager = mockk<SessionManager>(relaxed = true)
+
+    private lateinit var syncEngine: SyncEngine
+
+    private val tenantId = UUID.randomUUID().toString()
+    private val debtorId = UUID.randomUUID().toString()
+    private val itemId = UUID.randomUUID().toString()
+
+    @Before
+    fun setUp() {
+        every { database.syncMutationDao() } returns mutationDao
+        every { database.ledgerEntryDao() } returns ledgerEntryDao
+        every { database.itemDao() } returns itemDao
+        every { database.debtorDao() } returns debtorDao
+        every { database.syncStateDao() } returns syncStateDao
+
+        syncEngine = SyncEngine(database, syncApiService, sessionManager)
+    }
+
+    @Test
+    fun `recordActualOptimistic inserts dirty ledger entry and pending mutation with UUIDv7`() = runTest {
+        val milkItem = ItemEntity(
+            id = itemId,
+            tenantId = tenantId,
+            sku = "MILK_FC",
+            name = "Full Cream Milk",
+            unitCode = "L",
+            stepMilli = 500L,
+            defaultRatePaise = 6000L,
+            isActive = true
+        )
+        coEvery { itemDao.findById(tenantId, itemId) } returns milkItem
+
+        val entrySlot = slot<LedgerEntryEntity>()
+        coEvery { ledgerEntryDao.upsert(capture(entrySlot)) } returns Unit
+
+        val mutationSlot = slot<SyncMutationEntity>()
+        coEvery { mutationDao.insert(capture(mutationSlot)) } returns Unit
+
+        val clientUuid = syncEngine.recordActualOptimistic(
+            tenantId = tenantId,
+            debtorId = debtorId,
+            itemId = itemId,
+            serviceDate = "2026-10-03",
+            qtyMilli = 1500L
+        )
+
+        assertNotNull(clientUuid)
+        assertTrue(UuidV7.isVersion7(UUID.fromString(clientUuid)))
+
+        // Verify ledger entry
+        val capturedEntry = entrySlot.captured
+        assertEquals(clientUuid, capturedEntry.clientUuid)
+        assertEquals(9000L, capturedEntry.amountPaise) // 1.5 L * 60.00 = 90.00
+        assertEquals(6000L, capturedEntry.ratePaise)
+        assertEquals(LedgerEntryEntity.SYNC_STATUS_PENDING_SYNC, capturedEntry.syncStatus)
+        assertTrue(capturedEntry.isDirty)
+
+        // Verify mutation
+        val capturedMutation = mutationSlot.captured
+        assertEquals(clientUuid, capturedMutation.clientUuid)
+        assertEquals(SyncMutationEntity.TYPE_ENTRY_ACTUAL, capturedMutation.mutationType)
+        assertEquals(SyncMutationEntity.STATUS_PENDING, capturedMutation.status)
+    }
+
+    @Test
+    fun `performPush reconciles APPLIED result with server_id and SYNCED state`() = runTest {
+        val clientUuid = UUID.randomUUID().toString()
+        val serverId = UUID.randomUUID().toString()
+
+        val pendingMutation = SyncMutationEntity(
+            clientUuid = clientUuid,
+            tenantId = tenantId,
+            mutationType = "ENTRY_ACTUAL",
+            serviceDate = "2026-10-03",
+            payloadJson = "{\"debtor_id\":\"$debtorId\",\"item_id\":\"$itemId\",\"service_date\":\"2026-10-03\",\"qty_milli\":1500}",
+            payloadHash = "hash123",
+            clientTs = System.currentTimeMillis(),
+            status = SyncMutationEntity.STATUS_PENDING
+        )
+        coEvery { mutationDao.getPendingMutations(tenantId) } returns listOf(pendingMutation)
+        coEvery { ledgerEntryDao.findByClientUuid(clientUuid) } returns null
+
+        val pushResponse = PushResponse(
+            results = listOf(
+                MutationResultDto(
+                    client_uuid = clientUuid,
+                    result = "APPLIED",
+                    server_id = serverId,
+                    amount_paise = 9000L,
+                    rate_paise = 6000L,
+                    new_row_version = 1
+                )
+            ),
+            server_time = "2026-10-03T00:00:00Z",
+            ist_today = "2026-10-03",
+            tenant_rev = 11L
+        )
+        coEvery { syncApiService.push(any()) } returns Response.success(pushResponse)
+
+        val pushResult = syncEngine.performPush(tenantId)
+        assertTrue(pushResult.isSuccess)
+        assertEquals(1, pushResult.getOrNull())
+
+        coVerify { mutationDao.markApplied(clientUuid, serverId, any()) }
+        coVerify { ledgerEntryDao.updateSyncSuccess(clientUuid, serverId, 9000L, 6000L, 1L, any()) }
+    }
+
+    @Test
+    fun `performPush reconciles CONFLICT result and marks entry as CONFLICT without local billing`() = runTest {
+        val clientUuid = UUID.randomUUID().toString()
+
+        val pendingMutation = SyncMutationEntity(
+            clientUuid = clientUuid,
+            tenantId = tenantId,
+            mutationType = "ENTRY_ACTUAL",
+            serviceDate = "2026-10-03",
+            payloadJson = "{\"debtor_id\":\"$debtorId\",\"item_id\":\"$itemId\",\"service_date\":\"2026-10-03\",\"qty_milli\":1500}",
+            payloadHash = "hash123",
+            clientTs = System.currentTimeMillis(),
+            status = SyncMutationEntity.STATUS_PENDING
+        )
+        coEvery { mutationDao.getPendingMutations(tenantId) } returns listOf(pendingMutation)
+
+        val pushResponse = PushResponse(
+            results = listOf(
+                MutationResultDto(
+                    client_uuid = clientUuid,
+                    result = "CONFLICT",
+                    conflict_rule = "OTHER_RECORDER_LIVE",
+                    error_code = "OTHER_RECORDER_LIVE",
+                    message = "Collision with another live entry"
+                )
+            ),
+            server_time = "2026-10-03T00:00:00Z",
+            ist_today = "2026-10-03",
+            tenant_rev = 11L
+        )
+        coEvery { syncApiService.push(any()) } returns Response.success(pushResponse)
+
+        val pushResult = syncEngine.performPush(tenantId)
+        assertTrue(pushResult.isSuccess)
+
+        coVerify {
+            mutationDao.markConflict(
+                clientUuid = clientUuid,
+                errorCode = "OTHER_RECORDER_LIVE",
+                errorMessage = any(),
+                conflictRule = "OTHER_RECORDER_LIVE",
+                liveEntryId = null,
+                updatedAt = any()
+            )
+        }
+        coVerify { ledgerEntryDao.updateSyncConflict(clientUuid, any()) }
+    }
+
+    @Test
+    fun `performPull applies remote events and increments sync_rev`() = runTest {
+        coEvery { syncStateDao.getSyncState(tenantId) } returns SyncStateEntity(tenantId = tenantId, syncRev = 10L)
+
+        val entryId = UUID.randomUUID().toString()
+        val payloadJson = buildJsonObject {
+            put("id", entryId)
+            put("debtor_id", debtorId)
+            put("item_id", itemId)
+            put("service_date", "2026-10-03")
+            put("qty_milli", 2000L)
+            put("rate_paise", 6000L)
+            put("amount_paise", 12000L)
+            put("confirm_state", "PENDING")
+            put("row_version", 1L)
+        }
+
+        val pullResponse = PullResponse(
+            events = listOf(
+                SyncEventDto(
+                    rev = 11L,
+                    visibility = "TENANT",
+                    op = "UPSERT_ENTRY",
+                    payload = payloadJson,
+                    row_pk = entryId
+                )
+            ),
+            latest_rev = 11L,
+            has_more = false
+        )
+        coEvery { syncApiService.pull(10L) } returns Response.success(pullResponse)
+
+        val pullResult = syncEngine.performPull(tenantId)
+        assertTrue(pullResult.isSuccess)
+        assertEquals(1, pullResult.getOrNull())
+
+        coVerify { ledgerEntryDao.upsert(match { it.id == entryId && it.qtyMilli == 2000L }) }
+        coVerify { syncStateDao.updateRev(tenantId, 11L, any()) }
+    }
+
+    @Test
+    fun `performSnapshot populates items, debtors, entries, and initial sync_rev`() = runTest {
+        val entryId = UUID.randomUUID().toString()
+        val snapshotResponse = SnapshotResponse(
+            tenant_id = tenantId,
+            sync_rev = 42L,
+            server_time = "2026-10-03T00:00:00Z",
+            ist_today = "2026-10-03",
+            items = listOf(
+                ItemSnapshotDto(
+                    id = itemId,
+                    sku = "MILK_FC",
+                    name = "Full Cream Milk",
+                    unit_code = "L",
+                    step_milli = 500L,
+                    default_rate_paise = 6000L
+                )
+            ),
+            debtors = listOf(
+                DebtorSnapshotDto(
+                    id = debtorId,
+                    name = "Sharma Ji",
+                    route_seq = 1,
+                    balance_paise = 5000L
+                )
+            ),
+            entries = listOf(
+                EntrySnapshotDto(
+                    id = entryId,
+                    debtor_id = debtorId,
+                    item_id = itemId,
+                    service_date = "2026-10-03",
+                    qty_milli = 1000L,
+                    rate_paise = 6000L,
+                    amount_paise = 6000L,
+                    confirm_state = "CONFIRMED",
+                    recorder_user_id = UUID.randomUUID().toString(),
+                    recorder_role = "OWNER",
+                    row_version = 1
+                )
+            )
+        )
+        coEvery { syncApiService.snapshot() } returns Response.success(snapshotResponse)
+
+        val snapshotResult = syncEngine.performSnapshot(tenantId)
+        assertTrue(snapshotResult.isSuccess)
+
+        coVerify { itemDao.upsertAll(match { it.size == 1 && it[0].sku == "MILK_FC" }) }
+        coVerify { debtorDao.upsertAll(match { it.size == 1 && it[0].name == "Sharma Ji" }) }
+        coVerify { ledgerEntryDao.upsertAll(match { it.size == 1 && it[0].id == entryId }) }
+        coVerify { syncStateDao.upsert(match { it.syncRev == 42L }) }
+    }
+
+    @Test
+    fun `sync triggers snapshot on cold sync and then pushes and pulls`() = runTest {
+        // Cold sync (rev = 0)
+        coEvery { syncStateDao.getSyncState(tenantId) } returns null
+
+        val snapshotResponse = SnapshotResponse(
+            tenant_id = tenantId,
+            sync_rev = 1L,
+            server_time = "2026-10-03T00:00:00Z",
+            ist_today = "2026-10-03",
+            items = emptyList(),
+            debtors = emptyList(),
+            entries = emptyList()
+        )
+        coEvery { syncApiService.snapshot() } returns Response.success(snapshotResponse)
+        coEvery { mutationDao.getPendingMutations(tenantId) } returns emptyList()
+        coEvery { syncApiService.pull(any()) } returns Response.success(
+            PullResponse(events = emptyList(), latest_rev = 1L, has_more = false)
+        )
+
+        val result = syncEngine.sync(tenantId)
+        assertTrue(result.isSuccess)
+
+        coVerify { syncApiService.snapshot() }
+        coVerify { syncApiService.pull(any()) }
+    }
+}

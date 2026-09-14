@@ -1,0 +1,27 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+*.swp
+*.iml
+.idea/
+.vscode/
+
+# Build outputs
+build/
+bin/
+out/
+.gradle/
+
+# Android
+local.properties
+*.apk
+*.aab
+*.dex
+
+# Secrets & Env
+*.env
+.env.*
+!*.env.example
+
+# Temporary
+scratch/

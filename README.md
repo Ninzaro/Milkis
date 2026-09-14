@@ -1,0 +1,61 @@
+# साझा खाता (SaajhaKhata)
+
+> **एक बही, दो तरफ़ भरोसा.** One book. Both sides trust it.
+
+SaajhaKhata is an offline-first shared debtor ledger for Indian milk delivery rounds (and later general kirana udhaar).
+It operates as a single Android application with dual-role shells for vendors and households, backed by a high-throughput Kotlin Spring Boot backend.
+
+---
+
+## Project Structure
+
+This repository uses a dual-Gradle architecture without a root composite build (`AGENTS.md`, `docs/design.md` K15):
+
+- `android/`: Android application (`in.saajhakhata.app`) built with Jetpack Compose Material 3, Room, WorkManager, and Hilt.
+- `backend/`: Multi-module Kotlin backend on Spring Boot 3.4, JRE 21 with virtual threads, Spring Data JDBC, Flyway, PostgreSQL 16, and Redis 7.
+- `docs/`: Product specification (`product.md`), technical design document (`design.md`), and runbooks.
+- `infra/`: Local infrastructure (`docker-compose.yml` for Postgres 16 & Redis 7).
+
+---
+
+## Quickstart
+
+### 1. Start Local Infrastructure
+
+```bash
+docker compose -f infra/docker-compose.yml up -d
+```
+
+### 2. Run Backend Services
+
+```bash
+cd backend
+./gradlew :app-api:bootRun
+```
+
+The API health check is available at `http://localhost:8080/actuator/health` (or `/health`).
+
+### 3. Run Backend Verification
+
+```bash
+cd backend
+./gradlew check
+```
+
+### 4. Run Android Verification
+
+```bash
+cd android
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
+```
+
+---
+
+## Key Invariants
+
+1. **Money & Units**: All monetary values are strictly `Long` paise. All quantities are strictly `Long` milli-units (1.000 L = 1000). Half-up rounding via `Math.multiplyExact`.
+2. **Server-Authoritative**: The client never sends rate or amount. Rates are snapshotted on the server.
+3. **No Negative Entries**: Corrections VOID the existing entry and insert a new live entry with `supersedes_id`.
+4. **Timezone**: All business dates (`service_date`) are evaluated in `Asia/Kolkata` (IST).
+5. **Multi-Tenancy**: All backend queries enforce `tenant_id`. `X-Tenant-Id` header is required and validated against JWT roles.

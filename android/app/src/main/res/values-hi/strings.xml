@@ -1,0 +1,53 @@
+<resources>
+    <string name="app_name">साझा खाता</string>
+    <string name="tagline">एक बही, दो तरफ़ भरोसा.</string>
+    <string name="role_vendor">दुकानदार / विक्रेता</string>
+    <string name="role_household">ग्राहक / परिवार</string>
+    <string name="welcome_message">साझा खाता में आपका स्वागत है</string>
+
+    <string name="lock_screen_title">फोन में लॉक लगाएँ</string>
+    <string name="lock_screen_description">खाता और बही की सुरक्षा के लिए फोन में स्क्रीन लॉक (पिन, पासवर्ड या फिंगरप्रिंट) लगाना आवश्यक है।</string>
+    <string name="lock_screen_open_settings">लॉक सेटिंग खोलें</string>
+
+    <string name="login_phone_prompt">अपना मोबाइल नंबर दर्ज करें</string>
+    <string name="btn_send_otp">ओटीपी भेजें</string>
+    <string name="btn_back">वापस</string>
+    <string name="verify_otp_title">ओटीपी सत्यापित करें</string>
+    <string name="otp_sent_to">ओटीपी भेजा गया</string>
+    <string name="change_phone">बदलें</string>
+    <string name="resend_otp_in">पुनः भेजें</string>
+    <string name="btn_resend_otp">ओटीपी पुनः भेजें</string>
+    <string name="btn_verify_otp">सत्यापित करें</string>
+
+    <string name="switch_role_title">रोल बदलें</string>
+    <string name="switch_role_subtitle">अपना खाता या व्यवसाय चुनें</string>
+
+    <string name="tab_route">रूट</string>
+    <string name="tab_khata">खाता</string>
+    <string name="tab_collect">कलेक्ट</string>
+    <string name="tab_settings">सेटिंग्स</string>
+    <string name="sync_synced">सिंक हो गया</string>
+    <string name="sync_syncing">सिंक हो रहा है...</string>
+    <string name="sync_pending">%1$d बाकी</string>
+    <string name="sync_conflict_alert">%1$d टकराव पर ध्यान दें</string>
+
+    <string name="vendor_route_morning_title">मॉर्निंग रूट (05:30 AM)</string>
+    <string name="route_stats_prefix">कुल</string>
+    <string name="vendor_route_doors_title">आज के घर</string>
+    <string name="btn_record">दर्ज</string>
+    <string name="btn_logout">लॉग आउट</string>
+
+    <string name="household_month_balance_title">इस महीने का बकाया</string>
+    <string name="household_today_card_title">आज की डिलीवरी</string>
+    <string name="household_confirmed_badge">सत्यापित (Confirmed)</string>
+    <string name="household_disputed_badge">आपत्ति दर्ज (Disputed)</string>
+    <string name="btn_dispute">गलत</string>
+    <string name="btn_confirm_giant">हाँ (सही है)</string>
+    <string name="btn_skip_calendar">छुट्टी / Skip</string>
+    <string name="btn_pay_upi">UPI पेमेंट</string>
+    <string name="recorded_badge">दर्ज हो गया</string>
+    <string name="empty_route_title">रूट पर कोई ग्राहक नहीं है</string>
+    <string name="empty_route_desc">संपर्क से ग्राहक जोड़ें या सर्वर से सिंक करें।</string>
+    <string name="doors_recorded">दर्ज: %1$d</string>
+    <string name="doors_pending">बाकी: %1$d</string>
+</resources>

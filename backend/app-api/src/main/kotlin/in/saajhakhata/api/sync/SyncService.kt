@@ -1,0 +1,633 @@
+package `in`.saajhakhata.api.sync
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ArrayNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import `in`.saajhakhata.domain.id.UuidV7
+import `in`.saajhakhata.domain.money.MoneyMath
+import `in`.saajhakhata.persist.entity.LedgerEntryEntity
+import `in`.saajhakhata.persist.repository.DebtorItemRepository
+import `in`.saajhakhata.persist.repository.DebtorRepository
+import `in`.saajhakhata.persist.repository.ItemRepository
+import `in`.saajhakhata.persist.repository.LedgerEntryRepository
+import `in`.saajhakhata.persist.repository.MutationAckRepository
+import `in`.saajhakhata.api.route.RouteService
+import `in`.saajhakhata.persist.repository.PaymentRepository
+import `in`.saajhakhata.persist.repository.SyncEventRepository
+import `in`.saajhakhata.persist.repository.TenantRepository
+import `in`.saajhakhata.security.jwt.AuthenticatedUser
+import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.util.UUID
+
+@Service
+class SyncService(
+    private val tenantRepository: TenantRepository,
+    private val ledgerEntryRepository: LedgerEntryRepository,
+    private val mutationAckRepository: MutationAckRepository,
+    private val syncEventRepository: SyncEventRepository,
+    private val debtorRepository: DebtorRepository,
+    private val itemRepository: ItemRepository,
+    private val debtorItemRepository: DebtorItemRepository,
+    private val paymentRepository: PaymentRepository,
+    private val objectMapper: ObjectMapper,
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private val transactionManager: PlatformTransactionManager? = null,
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private val routeService: RouteService? = null,
+    private val clock: Clock = Clock.systemUTC()
+) {
+
+    private val txTemplate = transactionManager?.let { TransactionTemplate(it) }
+    private val istZone = ZoneId.of("Asia/Kolkata")
+
+    fun pushMutations(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutations: List<MutationDto>
+    ): PushResponse {
+        val nowInstant = clock.instant()
+        val nowIst = ZonedDateTime.ofInstant(nowInstant, istZone)
+        val todayIst = nowIst.toLocalDate()
+
+        val results = mutations.map { mutation ->
+            val result = processSingleMutation(tenantId, user, userRole, mutation, nowInstant, nowIst, todayIst)
+            if (result.result == "APPLIED" || result.result == "DUPLICATE") {
+                mutation.service_date?.let { routeService?.invalidateRouteCache(tenantId, it) }
+            }
+            result
+        }
+
+        val tenant = tenantRepository.findById(tenantId).orElseThrow()
+
+        return PushResponse(
+            results = results,
+            server_time = nowInstant,
+            ist_today = todayIst,
+            tenant_rev = tenant.syncRev
+        )
+    }
+
+    private fun processSingleMutation(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant,
+        nowIst: ZonedDateTime,
+        todayIst: LocalDate
+    ): MutationResult {
+        val payloadHash = canonicalPayloadHash(mutation.payload)
+
+        val executeBlock = {
+            // 1. Insert or get from mutation_ack
+            val initialAck = mutationAckRepository.upsertAckOnConflict(
+                tenantId = tenantId,
+                clientUuid = mutation.client_uuid,
+                mutationType = mutation.mutation_type,
+                serviceDate = mutation.service_date,
+                payloadHash = payloadHash,
+                result = "PENDING",
+                serverId = null,
+                createdAt = nowInstant
+            )
+
+            // 2. Check for hash mismatch
+            if (initialAck.payloadHash != payloadHash) {
+                MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                    message = "Payload differs from previously received mutation"
+                )
+            } else if (initialAck.serverId != null) {
+                // 3. Check for committed duplicate
+                MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "DUPLICATE",
+                    server_id = initialAck.serverId
+                )
+            } else if (initialAck.result == "CONFLICT" || initialAck.result == "REJECTED") {
+                // 4. Check for prior conflict/rejection
+                MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = initialAck.result,
+                    server_id = initialAck.serverId,
+                    error_code = initialAck.result
+                )
+            } else {
+                // 5. Route to handler based on mutation_type
+                when (mutation.mutation_type) {
+                    "ENTRY_ACTUAL" -> processEntryActual(
+                        tenantId, user, userRole, mutation, nowInstant, nowIst, todayIst
+                    )
+                    else -> {
+                        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                        MutationResult(
+                            client_uuid = mutation.client_uuid,
+                            result = "REJECTED",
+                            error_code = "UNKNOWN_MUTATION_TYPE",
+                            message = "Mutation type ${mutation.mutation_type} not supported"
+                        )
+                    }
+                }
+            }
+        }
+
+        return txTemplate?.execute { executeBlock() } ?: executeBlock()
+    }
+
+    private fun processEntryActual(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant,
+        nowIst: ZonedDateTime,
+        todayIst: LocalDate
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, EntryActualPayload::class.java)
+        } catch (e: Exception) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_PAYLOAD",
+                message = "Failed to parse EntryActualPayload: ${e.message}"
+            )
+        }
+
+        // Service date validation
+        if (payload.service_date > todayIst) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "FUTURE_SERVICE_DATE",
+                message = "Cannot record actuals for future date"
+            )
+        }
+
+        if (userRole == "HELPER") {
+            val isYesterday = payload.service_date == todayIst.minusDays(1)
+            val isToday = payload.service_date == todayIst
+            if (!isToday && (!isYesterday || nowIst.hour >= 11)) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "SERVICE_DATE_OUTSIDE_WINDOW",
+                    message = "Helper can only record for today, or yesterday before 11:00 AM IST"
+                )
+            }
+        } else if (userRole == "OWNER") {
+            if (payload.service_date < todayIst.minusDays(31)) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "SERVICE_DATE_OUTSIDE_WINDOW",
+                    message = "Owner can only record backdated actuals within past 31 days"
+                )
+            }
+        }
+
+        // Validate debtor
+        val debtor = debtorRepository.findByTenantIdAndId(tenantId, payload.debtor_id)
+        if (debtor == null) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "DEBTOR_NOT_FOUND",
+                message = "Debtor ${payload.debtor_id} does not exist in this tenant"
+            )
+        }
+
+        // Validate item and determine rate
+        val item = itemRepository.findByTenantIdAndId(tenantId, payload.item_id)
+        if (item == null) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "ITEM_NOT_FOUND",
+                message = "Item ${payload.item_id} does not exist in this tenant"
+            )
+        }
+
+        val debtorItem = debtorItemRepository.findByTenantIdAndDebtorIdAndItemId(tenantId, payload.debtor_id, payload.item_id)
+        val ratePaise = debtorItem?.ratePaise ?: item.defaultRatePaise
+        val amountPaise = MoneyMath.amountPaise(payload.qty_milli, ratePaise)
+
+        // Rate conflict checks
+        if (payload.rate_paise != null && payload.rate_paise != ratePaise) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "CONFLICT")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "CONFLICT",
+                conflict_rule = "RATE_CHANGED",
+                rate_paise = ratePaise,
+                amount_paise = amountPaise,
+                error_code = "RATE_CHANGED",
+                message = "Rate changed; current server rate is ₹${ratePaise / 100.0}/unit"
+            )
+        }
+
+        if (payload.amount_paise != null && payload.amount_paise != amountPaise) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "CONFLICT")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "CONFLICT",
+                conflict_rule = "RATE_CHANGED",
+                rate_paise = ratePaise,
+                amount_paise = amountPaise,
+                error_code = "RATE_CHANGED",
+                message = "Calculated amount does not match server rate"
+            )
+        }
+
+        // Concurrency check for existing live entry
+        val live = ledgerEntryRepository.findLiveForUpdate(tenantId, payload.debtor_id, payload.item_id, payload.service_date)
+        if (live != null) {
+            if (live.confirmState != "PENDING_CONFIRM") {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "CONFLICT")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "CONFLICT",
+                    conflict_rule = "NEEDS_CORRECTION",
+                    server_id = live.id,
+                    message = "Live entry is in state ${live.confirmState} and cannot be overwritten without correction"
+                )
+            }
+
+            if (live.recorderUserId != user.userId) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "CONFLICT")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "CONFLICT",
+                    conflict_rule = "OTHER_RECORDER_LIVE",
+                    server_id = live.id,
+                    message = "Another recorder already submitted an actual for this door/date"
+                )
+            }
+
+            // Same-recorder LWW: supersede old entry, insert new entry
+            val superseded = live.copy(
+                confirmState = "SUPERSEDED",
+                updatedAt = nowInstant
+            )
+            ledgerEntryRepository.save(superseded)
+
+            val rev1 = tenantRepository.incrementSyncRev(tenantId)
+            insertSyncEventSafe(
+                tenantId = tenantId,
+                rev = rev1,
+                debtorId = payload.debtor_id,
+                visibility = "DEBTOR",
+                op = "SUPERSEDE_ENTRY",
+                rowPk = superseded.id,
+                payloadObj = mapOf(
+                    "id" to superseded.id,
+                    "confirm_state" to superseded.confirmState,
+                    "superseded_by_client_uuid" to mutation.client_uuid
+                ),
+                createdAt = nowInstant
+            )
+
+            val autoConfirmAt = computeAutoConfirmAt(payload.service_date, nowInstant, istZone)
+            val disputeUntil = computeDisputeUntil(payload.service_date, autoConfirmAt, istZone)
+
+            val newEntry = LedgerEntryEntity(
+                id = UuidV7.newId(),
+                tenantId = tenantId,
+                debtorId = payload.debtor_id,
+                itemId = payload.item_id,
+                serviceDate = payload.service_date,
+                qtyMilli = payload.qty_milli,
+                ratePaise = ratePaise,
+                amountPaise = amountPaise,
+                confirmState = "PENDING_CONFIRM",
+                autoConfirmAt = autoConfirmAt,
+                disputeUntil = disputeUntil,
+                confirmedVia = null,
+                disputeCount = 0,
+                supersedesId = superseded.id,
+                recorderUserId = user.userId,
+                recorderRole = userRole,
+                clientUuid = mutation.client_uuid,
+                rowVersion = superseded.rowVersion + 1,
+                createdAt = nowInstant,
+                updatedAt = nowInstant
+            )
+            ledgerEntryRepository.save(newEntry)
+
+            val rev2 = tenantRepository.incrementSyncRev(tenantId)
+            insertSyncEventSafe(
+                tenantId = tenantId,
+                rev = rev2,
+                debtorId = payload.debtor_id,
+                visibility = "DEBTOR",
+                op = "UPSERT_ENTRY",
+                rowPk = newEntry.id,
+                payloadObj = newEntry,
+                createdAt = nowInstant
+            )
+
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", newEntry.id)
+
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "APPLIED",
+                server_id = newEntry.id,
+                new_row_version = newEntry.rowVersion,
+                superseded_id = superseded.id,
+                ist_service_date = newEntry.serviceDate,
+                confirm_state = newEntry.confirmState,
+                amount_paise = newEntry.amountPaise,
+                rate_paise = newEntry.ratePaise
+            )
+        }
+
+        // New live entry
+        val autoConfirmAt = computeAutoConfirmAt(payload.service_date, nowInstant, istZone)
+        val disputeUntil = computeDisputeUntil(payload.service_date, autoConfirmAt, istZone)
+
+        val newEntry = LedgerEntryEntity(
+            id = UuidV7.newId(),
+            tenantId = tenantId,
+            debtorId = payload.debtor_id,
+            itemId = payload.item_id,
+            serviceDate = payload.service_date,
+            qtyMilli = payload.qty_milli,
+            ratePaise = ratePaise,
+            amountPaise = amountPaise,
+            confirmState = "PENDING_CONFIRM",
+            autoConfirmAt = autoConfirmAt,
+            disputeUntil = disputeUntil,
+            confirmedVia = null,
+            disputeCount = 0,
+            supersedesId = null,
+            recorderUserId = user.userId,
+            recorderRole = userRole,
+            clientUuid = mutation.client_uuid,
+            rowVersion = 1,
+            createdAt = nowInstant,
+            updatedAt = nowInstant
+        )
+        ledgerEntryRepository.save(newEntry)
+
+        val rev = tenantRepository.incrementSyncRev(tenantId)
+        insertSyncEventSafe(
+            tenantId = tenantId,
+            rev = rev,
+            debtorId = payload.debtor_id,
+            visibility = "DEBTOR",
+            op = "UPSERT_ENTRY",
+            rowPk = newEntry.id,
+            payloadObj = newEntry,
+            createdAt = nowInstant
+        )
+
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", newEntry.id)
+
+        return MutationResult(
+            client_uuid = mutation.client_uuid,
+            result = "APPLIED",
+            server_id = newEntry.id,
+            new_row_version = 1,
+            ist_service_date = newEntry.serviceDate,
+            confirm_state = newEntry.confirmState,
+            amount_paise = newEntry.amountPaise,
+            rate_paise = newEntry.ratePaise
+        )
+    }
+
+    fun pullEvents(
+        tenantId: UUID,
+        userRole: String,
+        ownDebtorId: UUID?,
+        sinceRev: Long,
+        limit: Int = 500
+    ): PullResponse {
+        val boundedLimit = limit.coerceIn(1, 500)
+        val events = if (userRole == "HOUSEHOLD") {
+            val debtorId = ownDebtorId ?: return PullResponse(emptyList(), sinceRev, false)
+            syncEventRepository.pullEventsForHousehold(tenantId, debtorId, sinceRev, boundedLimit)
+        } else {
+            syncEventRepository.pullEventsForTenant(tenantId, sinceRev, boundedLimit)
+        }
+
+        val dtoList = events.map { event ->
+            SyncEventDto(
+                rev = event.rev,
+                debtor_id = event.debtorId,
+                visibility = event.visibility,
+                op = event.op,
+                row_pk = event.rowPk,
+                payload = objectMapper.readTree(event.payload),
+                created_at = event.createdAt
+            )
+        }
+
+        val latestRev = dtoList.lastOrNull()?.rev ?: sinceRev
+        val hasMore = dtoList.size == boundedLimit
+
+        return PullResponse(
+            events = dtoList,
+            latest_rev = latestRev,
+            has_more = hasMore
+        )
+    }
+
+    fun getSnapshot(
+        tenantId: UUID,
+        userRole: String,
+        ownDebtorId: UUID?
+    ): SnapshotResponse {
+        val tenant = tenantRepository.findById(tenantId).orElseThrow()
+        val nowInstant = clock.instant()
+        val todayIst = ZonedDateTime.ofInstant(nowInstant, istZone).toLocalDate()
+        val since62Days = todayIst.minusDays(62)
+
+        val items = itemRepository.findAllByTenantId(tenantId).map {
+            ItemSnapshotDto(
+                id = it.id,
+                sku = it.sku,
+                name = it.name,
+                unit_code = it.unitCode,
+                step_milli = it.stepMilli,
+                max_qty_milli = it.maxQtyMilli,
+                default_rate_paise = it.defaultRatePaise
+            )
+        }
+
+        val debtors = if (userRole == "HOUSEHOLD") {
+            if (ownDebtorId != null) {
+                debtorRepository.findByTenantIdAndId(tenantId, ownDebtorId)?.let {
+                    listOf(
+                        DebtorSnapshotDto(
+                            id = it.id,
+                            name = it.name,
+                            route_seq = it.routeSeq,
+                            phone = null,
+                            address = it.address
+                        )
+                    )
+                } ?: emptyList()
+            } else {
+                emptyList()
+            }
+        } else {
+            debtorRepository.findAllByTenantIdOrderByRouteSeqAscNameAsc(tenantId).map {
+                DebtorSnapshotDto(
+                    id = it.id,
+                    name = it.name,
+                    route_seq = it.routeSeq,
+                    phone = null,
+                    address = it.address
+                )
+            }
+        }
+
+        val entries = if (userRole == "HOUSEHOLD") {
+            if (ownDebtorId != null) {
+                ledgerEntryRepository.findRecentForDebtor(tenantId, ownDebtorId, since62Days)
+            } else {
+                emptyList()
+            }
+        } else {
+            ledgerEntryRepository.findRecentForTenant(tenantId, since62Days)
+        }.map {
+            EntrySnapshotDto(
+                id = it.id,
+                debtor_id = it.debtorId,
+                item_id = it.itemId,
+                service_date = it.serviceDate,
+                qty_milli = it.qtyMilli,
+                rate_paise = it.ratePaise,
+                amount_paise = it.amountPaise,
+                confirm_state = it.confirmState,
+                recorder_user_id = it.recorderUserId,
+                recorder_role = it.recorderRole,
+                row_version = it.rowVersion
+            )
+        }
+
+        val payments = if (userRole == "HOUSEHOLD") {
+            if (ownDebtorId != null) {
+                paymentRepository.findByTenantIdAndDebtorId(tenantId, ownDebtorId)
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }.map {
+            PaymentSnapshotDto(
+                id = it.id,
+                debtor_id = it.debtorId,
+                amount_paise = it.amountPaise,
+                status = it.status,
+                method = it.method
+            )
+        }
+
+        return SnapshotResponse(
+            tenant_id = tenantId,
+            sync_rev = tenant.syncRev,
+            server_time = nowInstant,
+            ist_today = todayIst,
+            items = items,
+            debtors = debtors,
+            entries = entries,
+            payments = payments
+        )
+    }
+
+    fun insertSyncEventSafe(
+        tenantId: UUID,
+        rev: Long,
+        debtorId: UUID?,
+        visibility: String,
+        op: String,
+        rowPk: UUID,
+        payloadObj: Any,
+        createdAt: Instant
+    ) {
+        val payloadJson = objectMapper.writeValueAsString(payloadObj)
+        if (visibility == "TENANT") {
+            require(debtorId == null) { "TENANT visibility events cannot have debtorId" }
+            val node = objectMapper.readTree(payloadJson)
+            require(!node.hasNonNull("debtor_id") && !node.hasNonNull("debtorId")) {
+                "TENANT visibility events cannot contain debtor_id in payload"
+            }
+        }
+        syncEventRepository.insertSyncEvent(
+            tenantId = tenantId,
+            rev = rev,
+            debtorId = debtorId,
+            visibility = visibility,
+            op = op,
+            rowPk = rowPk,
+            payload = payloadJson,
+            createdAt = createdAt
+        )
+    }
+
+    fun canonicalPayloadHash(node: JsonNode): String {
+        val sortedNode = sortJsonNode(node)
+        val canonicalString = objectMapper.writeValueAsString(sortedNode)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val bytes = digest.digest(canonicalString.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sortJsonNode(n: JsonNode): JsonNode {
+        return when (n) {
+            is ObjectNode -> {
+                val sorted = objectMapper.createObjectNode()
+                val fieldNames = n.fieldNames().asSequence().toList().sorted()
+                for (field in fieldNames) {
+                    sorted.set<JsonNode>(field, sortJsonNode(n.get(field)))
+                }
+                sorted
+            }
+            is ArrayNode -> {
+                val arr = objectMapper.createArrayNode()
+                for (item in n) {
+                    arr.add(sortJsonNode(item))
+                }
+                arr
+            }
+            else -> n
+        }
+    }
+
+    private fun computeAutoConfirmAt(serviceDate: LocalDate, now: Instant, istZone: ZoneId): Instant {
+        val dPlus1At21 = serviceDate.plusDays(1).atTime(21, 0).atZone(istZone).toInstant()
+        return if (dPlus1At21.isAfter(now)) {
+            dPlus1At21
+        } else {
+            now.plusSeconds(24 * 3600)
+        }
+    }
+
+    private fun computeDisputeUntil(serviceDate: LocalDate, autoConfirmAt: Instant, istZone: ZoneId): Instant {
+        val dPlus7At21 = serviceDate.plusDays(7).atTime(21, 0).atZone(istZone).toInstant()
+        return if (dPlus7At21.isAfter(autoConfirmAt)) {
+            dPlus7At21
+        } else {
+            autoConfirmAt.plusSeconds(24 * 3600)
+        }
+    }
+}
