@@ -229,3 +229,24 @@ data class SkipWindowEntity(
     @Column("updated_at") val updatedAt: Instant
 )
 
+@Table("user_device_token")
+data class UserDeviceTokenEntity(
+    @Id val id: UUID,
+    @Column("user_id") val userId: UUID,
+    @Column("device_id") val deviceId: String,
+    @Column("fcm_token") val fcmToken: String,
+    @Column("created_at") val createdAt: Instant,
+    @Column("updated_at") val updatedAt: Instant
+)
+
+@Table("gateway_event")
+data class GatewayEventEntity(
+    @Id val id: UUID,
+    val gateway: String,
+    @Column("event_type") val eventType: String,
+    @Column("event_id") val eventId: String,
+    val payload: String,
+    @Column("processed_at") val processedAt: Instant? = null,
+    @Column("created_at") val createdAt: Instant
+)
+

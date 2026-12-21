@@ -14,9 +14,9 @@ dependencies {
     api(project(":modules:domain"))
     api(libs.spring.boot.starter.data.jdbc)
 
-    implementation(libs.postgresql)
-    implementation(libs.flyway.core)
-    implementation(libs.flyway.database.postgresql)
+    api(libs.postgresql)
+    api(libs.flyway.core)
+    api(libs.flyway.database.postgresql)
     implementation(libs.jackson.module.kotlin)
 
     testImplementation(project(":modules:testfixtures"))

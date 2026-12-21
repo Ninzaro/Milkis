@@ -4,11 +4,13 @@ import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
 import `in`.saajhakhata.app.data.local.dao.DebtorDao
 import `in`.saajhakhata.app.data.local.dao.ItemDao
 import `in`.saajhakhata.app.data.local.dao.LedgerEntryDao
+import `in`.saajhakhata.app.data.local.dao.PaymentDao
 import `in`.saajhakhata.app.data.local.dao.SyncMutationDao
 import `in`.saajhakhata.app.data.local.dao.SyncStateDao
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import `in`.saajhakhata.app.data.local.entity.ItemEntity
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
+import `in`.saajhakhata.app.data.local.entity.PaymentEntity
 import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
 import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
 import `in`.saajhakhata.app.network.api.SyncApiService
@@ -47,6 +49,7 @@ class SyncEngineTest {
     private val itemDao = mockk<ItemDao>(relaxed = true)
     private val debtorDao = mockk<DebtorDao>(relaxed = true)
     private val syncStateDao = mockk<SyncStateDao>(relaxed = true)
+    private val paymentDao = mockk<PaymentDao>(relaxed = true)
     private val syncApiService = mockk<SyncApiService>()
     private val sessionManager = mockk<SessionManager>(relaxed = true)
 
@@ -63,6 +66,7 @@ class SyncEngineTest {
         every { database.itemDao() } returns itemDao
         every { database.debtorDao() } returns debtorDao
         every { database.syncStateDao() } returns syncStateDao
+        every { database.paymentDao() } returns paymentDao
 
         syncEngine = SyncEngine(database, syncApiService, sessionManager)
     }
@@ -322,5 +326,64 @@ class SyncEngineTest {
 
         coVerify { syncApiService.snapshot() }
         coVerify { syncApiService.pull(any()) }
+    }
+
+    @Test
+    fun `confirmEntriesOptimistic marks entries confirmed in Room and enqueues ENTRY_CONFIRM mutation`() = runTest {
+        val entryIds = listOf(UUID.randomUUID().toString(), UUID.randomUUID().toString())
+        val mutationSlot = slot<SyncMutationEntity>()
+        coEvery { ledgerEntryDao.markConfirmed(entryIds, any()) } returns Unit
+        coEvery { mutationDao.insert(capture(mutationSlot)) } returns Unit
+
+        val clientUuids = syncEngine.confirmEntriesOptimistic(tenantId, debtorId, entryIds)
+        assertEquals(2, clientUuids.size)
+
+        coVerify { ledgerEntryDao.markConfirmed(entryIds, any()) }
+        coVerify(exactly = 2) { mutationDao.insert(any()) }
+        assertEquals(SyncMutationEntity.TYPE_ENTRY_CONFIRM, mutationSlot.captured.mutationType)
+        assertEquals(SyncMutationEntity.STATUS_PENDING, mutationSlot.captured.status)
+    }
+
+    @Test
+    fun `disputeEntryOptimistic marks entry disputed in Room and enqueues ENTRY_DISPUTE mutation`() = runTest {
+        val entryId = UUID.randomUUID().toString()
+        val mutationSlot = slot<SyncMutationEntity>()
+        coEvery { ledgerEntryDao.markDisputed(entryId, any()) } returns Unit
+        coEvery { mutationDao.insert(capture(mutationSlot)) } returns Unit
+
+        val clientUuid = syncEngine.disputeEntryOptimistic(tenantId, debtorId, entryId, "Quantity incorrect")
+        assertNotNull(clientUuid)
+
+        coVerify { ledgerEntryDao.markDisputed(entryId, any()) }
+        coVerify(exactly = 1) { mutationDao.insert(any()) }
+        assertEquals(SyncMutationEntity.TYPE_ENTRY_DISPUTE, mutationSlot.captured.mutationType)
+        assertEquals(SyncMutationEntity.STATUS_PENDING, mutationSlot.captured.status)
+    }
+
+    @Test
+    fun `recordCashPaymentOptimistic inserts posted payment and enqueues PAYMENT_CASH mutation`() = runTest {
+        val paymentSlot = slot<PaymentEntity>()
+        val mutationSlot = slot<SyncMutationEntity>()
+        coEvery { paymentDao.upsert(capture(paymentSlot)) } returns Unit
+        coEvery { mutationDao.insert(capture(mutationSlot)) } returns Unit
+
+        val clientUuid = syncEngine.recordCashPaymentOptimistic(
+            tenantId = tenantId,
+            debtorId = debtorId,
+            amountPaise = 25000L,
+            note = "Collected at doorstep"
+        )
+
+        assertNotNull(clientUuid)
+        coVerify(exactly = 1) { paymentDao.upsert(any()) }
+        coVerify(exactly = 1) { mutationDao.insert(any()) }
+
+        assertEquals(25000L, paymentSlot.captured.amountPaise)
+        assertEquals("POSTED", paymentSlot.captured.status)
+        assertEquals("CASH", paymentSlot.captured.method)
+        assertEquals("Collected at doorstep", paymentSlot.captured.note)
+
+        assertEquals(SyncMutationEntity.TYPE_PAYMENT_CASH, mutationSlot.captured.mutationType)
+        assertEquals(SyncMutationEntity.STATUS_PENDING, mutationSlot.captured.status)
     }
 }

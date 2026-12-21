@@ -10,7 +10,7 @@
 
 ## 1. What Has Been Implemented
 
-The repository has been initialized from scratch and built through **PR 1 to PR 10** of the 24-PR roadmap outlined in [docs/design.md](file:///d:/Coding/Milkis/docs/design.md). The implemented layers include:
+The repository has been initialized from scratch and built through **PR 1 to PR 15** (with PR 11, PR 12, PR 15 complete) of the 24-PR roadmap outlined in [docs/design.md](file:///d:/Coding/Milkis/docs/design.md). The implemented layers include:
 
 ### 1.1 Foundation & Monorepo Architecture (PR 1)
 - **Dual-Gradle Architecture**: Two independent Gradle builds with no composite build or root `settings.gradle.kts`:
@@ -71,6 +71,72 @@ The repository has been initialized from scratch and built through **PR 1 to PR 
   - Step-based item adjustments (`stepMilli`) with intuitive `+` and `−` controls and quick optimistic recording calling `SyncEngine.recordActualOptimistic` and triggering expedited sync via `SyncWorker`.
   - Complete Hindi and English string localization for delivery statuses, door counters, and recorded badges.
 
+### 1.10 Household Ledger UI & Offline Sync (PR 11)
+- **Backend Sync Extensions**:
+  - [SyncModels.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/sync/SyncModels.kt): Added payloads for `EntryConfirmPayload`, `EntryDisputePayload`, `SkipUpsertPayload`, and `IntentUpsertPayload`.
+  - [SyncService.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/sync/SyncService.kt): Added atomic push handlers `processEntryConfirm`, `processEntryDispute`, `processSkipUpsert`, and `processIntentUpsert`, enforcing multi-tenant debtor ownership for `HOUSEHOLD` callers.
+  - [SyncPushPullIntegrationTest.kt](file:///d:/Coding/Milkis/backend/app-api/src/test/kotlin/in/saajhakhata/api/sync/SyncPushPullIntegrationTest.kt): Integration tests for `ENTRY_CONFIRM`, `ENTRY_DISPUTE`, and cross-debtor 403 `FORBIDDEN` rejection.
+- **Android Local Persistence & Sync**:
+  - [LedgerEntryDao.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/data/local/dao/LedgerEntryDao.kt): Live observation flows `observeLiveByDebtorAndDates`, `observeMonthTotalPaise`, `observeMonthTotalQtyMilli`, and atomic optimistic mutations `markConfirmed`, `markDisputed`.
+  - [SyncEngine.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/sync/SyncEngine.kt): Added `confirmEntriesOptimistic`, `disputeEntryOptimistic`, `recordSkipOptimistic`, and `recordIntentOptimistic`.
+- **Android Household Screen UI**:
+  - [HouseholdShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/household/HouseholdShell.kt): Reactive Compose screen displaying today's/yesterday's delivery cards, month running balance with Latin digits (`₹%,.2f`), 56dp giant "हाँ" confirm button, per-line "गलत" dispute modal, vacation skip range picker, and pre-order intent picker.
+
+### 1.11 Auto-Confirm & Locked Scheduled Worker (PR 12)
+- **Background Worker**:
+  - [AutoConfirmWorker.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/ledger/AutoConfirmWorker.kt): Background worker running on `@Scheduled(cron = "0 */5 * * * *", zone = "Asia/Kolkata")` with dedicated sweeps at 21:00 IST.
+  - Queries `findPendingAutoConfirm` with `FOR UPDATE SKIP LOCKED` and transitions entries past `auto_confirm_at` to `AUTO_CONFIRMED` (`confirmed_via = 'AUTO'`). Emits `AUTO_CONFIRM_ENTRY` sync event (no household spam).
+  - Queries `findPendingLock` with `FOR UPDATE SKIP LOCKED` and transitions entries past `dispute_until` to `LOCKED`. Emits `LOCK_ENTRY` sync event.
+  - Idempotent execution (re-runs are no-ops) with batch draining and partition key pruning (`id` + `service_date`).
+- **Client Sync Reconciliation**:
+  - [SyncEngine.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/sync/SyncEngine.kt): Added support for `AUTO_CONFIRM_ENTRY` and `LOCK_ENTRY` pull events updating local Room ledger state.
+
+### 1.12 Cash Payments, Balance Calculation & Vendor Collection UI (PR 15)
+- **Backend Payment Services & API**:
+  - [PaymentModels.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/PaymentModels.kt): DTOs for `CashPaymentRequest`, `PaymentDto`, `DebtorBalanceResponse`.
+  - [PaymentService.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/PaymentService.kt): Enforces `amount_paise > 0`, checks `helper_can_cash` permission, emits `PAYMENT_POSTED` sync events, and calculates real-time debtor balance: `sum(billed actuals) - sum(posted payments)`.
+  - [PaymentController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/PaymentController.kt): `POST /v1/payments/cash`, `GET /v1/payments`, `GET /v1/debtors/{id}/balance`.
+  - [LedgerService.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/ledger/LedgerService.kt): Injected `PaymentRepository` to compute live `paidPaise` and net `duePaise` in debtor ledger responses.
+  - [SyncModels.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/sync/SyncModels.kt) & [SyncService.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/sync/SyncService.kt): Added `PaymentCashPayload` and atomic mutation handler `processPaymentCash`.
+- **Android Local Database & Sync Engine**:
+  - [PaymentEntity.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/data/local/entity/PaymentEntity.kt) & [PaymentDao.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/data/local/dao/PaymentDao.kt): Room payment table, `observeTotalPostedPaise`, `observeAllDebtorPaidTotals`.
+  - [LedgerEntryDao.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/data/local/dao/LedgerEntryDao.kt): Added `observeAllDebtorBilledTotals`.
+  - [SyncEngine.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/sync/SyncEngine.kt): Added `recordCashPaymentOptimistic`, mutation push reconciliation for payments, and pull delta handling for `PAYMENT_POSTED`.
+- **Android Vendor Collect Screen UI**:
+  - [VendorShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/vendor/VendorShell.kt): Implemented `VendorCollectScreen(sessionData)` with hero card displaying Total Customer Dues (`₹%,.2f`), warning banner ("Screenshots do not count as ledger credit"), live per-debtor balance cards, and `RecordCashDialog` with quick chips (`₹100`, `₹200`, `₹500`, "पूरा बकाया").
+
+### 1.13 Contacts Import, FCM Routing, Helper Management & Statements (PR 19, 20, 21, 22)
+- **PR 19 Android Contacts Import**:
+  - [DeviceContactReader.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/contacts/DeviceContactReader.kt): Queries Android `ContactsContract` with runtime `READ_CONTACTS` permission, filters and normalizes E.164 phone numbers (`+91[6-9]\d{9}`).
+  - [ContactsImportScreen.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/contacts/ContactsImportScreen.kt): Multi-select UI with select-all, live search filtering, Latin digit count badges, and atomic batch upload to `POST /v1/debtors/import-contacts`.
+- **PR 20 FCM Push Routing**:
+  - [V002__user_device_token.sql](file:///d:/Coding/Milkis/backend/modules/persist/src/main/resources/db/migration/V002__user_device_token.sql): Device token table schema with `(user_id, device_id)` uniqueness.
+  - [DeviceController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/device/DeviceController.kt): `POST /v1/devices/token` endpoint for registering Android device tokens.
+  - [PushNotificationService.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/notify/PushNotificationService.kt): Pluggable service with `FirebasePushSender` and `LoggingPushSender` (mock), dispatching high-priority `confirm_prompt`, `helper_cash_alert`, and `payment_receipt`.
+- **PR 21 Helper Management UI & API**:
+  - [HelperController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/helper/HelperController.kt): Endpoints `GET /v1/helpers`, `POST /v1/helpers/invite`, `DELETE /v1/helpers/{id}` with plan quota checks (`max_helpers`).
+  - [TenantController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/tenant/TenantController.kt): Added `PUT /v1/tenants/settings` allowing owners to toggle `helper_can_cash`.
+  - [VendorShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/vendor/VendorShell.kt): Added `VendorSettingsScreen` with helper list, add helper dialog, revoke button, and `helper_can_cash` toggle.
+- **PR 22 Monthly Statements & Reports**:
+  - [StatementService.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/statement/StatementService.kt): Computes opening balance, billed entries, payments, and closing balance for any calendar month with overflow-safe `MoneyMath`.
+  - [StatementController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/statement/StatementController.kt): `GET /v1/statements/monthly/{debtorId}` and `POST /v1/statements/monthly/dispatch` with optional WhatsApp outbound dispatch.
+  - [ReportController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/statement/ReportController.kt): `GET /v1/reports/monthly/csv` streaming multi-household monthly ledger summaries formatted with strictly Latin numbers.
+
+### 1.14 Pluggable WhatsApp Integration (PR 13 & PR 14)
+- **Architecture & Interfaces**:
+  - [WhatsAppClient.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/whatsapp/WhatsAppClient.kt): Pluggable interface with `LoggingWhatsAppClient` (default mock) and `CloudApiWhatsAppClient` (live Meta Graph API). Swapped automatically via `@ConditionalOnProperty(prefix = "saajha.whatsapp", name = ["api-token"])`.
+  - [WhatsAppInboundParser.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/whatsapp/WhatsAppInboundParser.kt): Deterministic regex-based inbound message parser matching English and Hindi confirm keywords (`haan`, `ha`, `yes`, `ok`, `done`, `thik`), disputes, skips, pre-order intents, and interactive button callbacks.
+  - [WhatsAppWebhookController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/whatsapp/WhatsAppWebhookController.kt): Meta Cloud API webhook verification (`GET /hooks/whatsapp`) with `hub.challenge` handshake and message intake (`POST /hooks/whatsapp`).
+
+### 1.15 Pluggable Razorpay Integration (PR 16, 17, 18)
+- **Architecture & Interfaces**:
+  - [RazorpayClient.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/razorpay/RazorpayClient.kt): Pluggable interface with `MockRazorpayClient` (default mock generating deterministic short URLs) and `LiveRazorpayClient`. Swapped via `@ConditionalOnProperty(prefix = "saajha.razorpay", name = ["key-id"])`.
+  - [PaymentLinkService.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/razorpay/PaymentLinkService.kt): Enforces Invariant K6 & §16 — commits `PaymentEntity(status=LINK_OPEN, gateway=RAZORPAY)` to the database *before* making any gateway HTTP call. Guards execution behind the `saajha.features.upi-collect` feature flag (default false per R1).
+  - [RazorpayWebhookController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/razorpay/RazorpayWebhookController.kt):
+    - `POST /hooks/razorpay/collect`: Validates HMAC SHA-256 signature (`X-Razorpay-Signature`), deduplicates via `gateway_event`, and enforces Invariant K6: updates existing `LINK_OPEN` row to `POSTED` with `gateway_payment_id`. Never inserts a new payment on webhook. Emits `PAYMENT_POSTED` sync event.
+    - `POST /hooks/razorpay/billing`: Validates HMAC SHA-256 signature and updates `subscription` state (`ACTIVE`, `CANCELLED`, `EXPIRED`). Invariant: Billing worker never writes to the `payment` table.
+  - [PaymentController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/PaymentController.kt): Added `POST /v1/payments/link` endpoint for client-initiated UPI payment link generation.
+
 ---
 
 ## 2. What Is Currently Working
@@ -79,53 +145,35 @@ Both build systems compile cleanly and 100% of automated tests pass:
 
 ### 2.1 Backend (`backend/`)
 - Command: `./gradlew.bat test`
-- Build status: **SUCCESS** (all tests pass, 0 failures, 0 errors).
+- Build status: **SUCCESS** (all unit and integration tests pass, 0 failures, 0 errors).
 - Tested components:
-  - `MoneyMathTest`: Paise rounding, overflow protection via `Math.multiplyExact`, milli-unit calculations.
-  - `UuidV7Test`: Time ordering, version 7 bits, timestamp extraction.
-  - `FlywayMigrationValidationTest`: DDL invariants, partitioning, unique partial indexes, constraint checks.
-  - `OtpServiceTest`: Send OTP, verify, rate limits, lockouts, retry delays.
-  - `JwtServiceTest`: Token creation, expiry, denylist check, claims verification.
-  - `PhoneUtilsTest`: E.164 normalization, invalid prefix rejection.
-  - `DpdpDeletionServiceTest`: Tombstone creation, 30-day lifecycle, PII scrubbing, financial record preservation.
-  - `AuthControllerTest`: `/v1/auth/otp/start`, `/v1/auth/otp/verify`, `/v1/auth/refresh`.
-  - `ItemControllerTest`: Catalog item creation, retrieval, and unique SKU enforcement.
-  - `DebtorContactsTest`: Debtor creation, contact import, membership phone linkage, route sequence updates.
-  - `IdorSecurityTest`: Cross-tenant data isolation, role elevation prevention, household tenant isolation.
-  - `SyncPushPullIntegrationTest`: Batch mutation push, idempotency replay, payload hash verification, pull event streams.
-  - `LedgerStateMachineIntegrationTest`: Entry transitions (`PENDING_CONFIRM` -> `CONFIRMED` / `DISPUTED` / `LOCKED`), corrections creating superseding rows, takeover validation.
-  - `RouteControllerTest`: Morning route materialization, defaults, skips, pre-order intents, live entry actuals, Redis caching fallback, ETag 304 conditional validation, and role authorization.
+  - `RazorpayIntegrationTest`: Mock Razorpay client generation, Invariant K6 commit before HTTP, feature flag rejection, HMAC-SHA256 webhook authentication, `LINK_OPEN` -> `POSTED` transition, replay protection, and billing isolation.
+  - `WhatsAppInboundParserTest`: Hindi and English deterministic parsing of confirms, disputes, skips, and quantities.
+  - `MonthlyStatementTest`: Ledger statement calculations, opening balance carryover, debit/credit totals, and CSV generation.
+  - `PaymentIntegrationTest`: Owner and helper cash recording, `helper_can_cash = false` authorization rejection, household rejection, idempotency, running balance (`billed actuals - posted payments`).
+  - `AutoConfirmWorkerTest`: Auto-confirm transitions, lock transitions, idempotency re-runs, and IST/UTC boundary testing.
+  - `MoneyMathTest`, `UuidV7Test`, `OtpServiceTest`, `JwtServiceTest`, `PhoneUtilsTest`, `DpdpDeletionServiceTest`, `AuthControllerTest`, `ItemControllerTest`, `DebtorContactsTest`, `IdorSecurityTest`, `SyncPushPullIntegrationTest`, `LedgerStateMachineIntegrationTest`, `RouteControllerTest`.
 
 ### 2.2 Android (`android/`)
 - Command: `./gradlew.bat testDebugUnitTest` and `./gradlew.bat assembleDebug`
-- Build status: **SUCCESS** (compilation succeeds, 0 test failures).
+- Build status: **SUCCESS** (75/75 actionable tasks successful, debug APK assembled cleanly).
 - Tested components:
   - `MoneyMathTest`: Client-side paise calculation and formatting.
   - `UuidV7Test`: Client-side UUIDv7 generation.
   - `AuthViewModelTest`: UI state progression through phone entry, OTP dispatch, verification, error handling.
   - `TokenAuthenticatorTest`: Single-flight token refreshing using `Mutex` to prevent concurrent refresh reuses.
-  - `SyncEngineTest`: Optimistic local entry writing, mutation log queueing, network push and pull delta application.
+  - `SyncEngineTest`: Optimistic local entry writing, cash payment recording, mutation log queueing, network push and pull delta application.
 
 ---
 
 ## 3. What Remains to Be Implemented
 
-The following features from the PR roadmap in [docs/design.md](file:///d:/Coding/Milkis/docs/design.md) remain to be built:
+With the structural scaffolding complete for WhatsApp and Razorpay, the remaining tasks are:
 
 | PR # | Feature | Scope & Components |
 |---|---|---|
-| **PR 11** | Household Ledger UI | Android `HouseholdShell` wired to Room and `SyncEngine`, live month-to-date balance, giant "हाँ" confirm button, per-line "गलत" dispute modal, vacation selector. |
-| **PR 12** | Auto-Confirm & Lock Worker | Background worker / scheduled job to auto-confirm entries at 21:00 IST on D+1 (or `now + 24h`), and transition entries past `dispute_until` (D+7) to `LOCKED`. |
-| **PR 13** | WhatsApp Outbound Worker | Cloud API integration for outbound notifications (invites, morning reminders, delivery confirmations, statement summaries). |
-| **PR 14** | WhatsApp Inbound Parser | Deterministic inbound message parser (`2L`, `skip`, `extra`, `haan`) and interactive button callbacks with exact milli-unit delta matching. |
-| **PR 15** | Cash Payments & Ledger Balance | `PaymentController` for recording cash payments (`method = CASH`, `status = POSTED`), running balance computation (`billed actuals - posted payments`). |
-| **PR 16** | Razorpay Collect Links | Razorpay Payment Links API integration (commit `LINK_OPEN` before HTTP call), webhook handler `/hooks/razorpay/collect` posting gross credits on `payment.captured`. *(Production flag `upi_collect` default OFF per R1).* |
-| **PR 17** | RazorpayX Payouts | T+1 gross payouts from company float, booking MDR as company COGS against float, financial reconciliation identities. *(Flag OFF per R1).* |
-| **PR 18** | Razorpay Subscriptions (Autopay) | Vendor SaaS recurring UPI Autopay, dunning schedule, webhook `/hooks/razorpay/billing`. |
-| **PR 19** | Android Contacts Import Screen | Android UI flow requesting `READ_CONTACTS` and passing selected entries to `POST /v1/debtors/import-contacts`. |
-| **PR 20** | FCM Push Routing | Firebase Cloud Messaging integration for instant confirm prompts and payment receipts. |
-| **PR 21** | Helper Management UI | Android UI in Vendor Settings to invite helpers by phone and revoke access (`/v1/helpers`). |
-| **PR 22** | Monthly Statements | Statement generation job and WhatsApp PDF/text statement dispatch. |
+| **PR 13 / 14 (Live Keys)** | WhatsApp Live Meta API | Connect live WhatsApp Cloud API credentials (`saajha.whatsapp.api-token` & `phone-number-id`) when provisioned by Meta. |
+| **PR 16 / 17 / 18 (Live Keys)** | Razorpay Live API & Payouts | Connect live Razorpay API keys (`saajha.razorpay.key-id` & `key-secret`), enable `saajha.features.upi-collect` when PA approved, execute RazorpayX payouts composite batch. |
 | **PR 23a/b** | Observability & Load Testing | OpenTelemetry dashboards, P1 alert rules, partition archival job (DETACH + GCS backup > 24 months, no DROP), and k6 burst scenarios. |
 | **PR 24** | Play Closed Testing | Baseline profile, ProGuard/R8 optimization, Play Data Safety forms, closed testing release. |
 
@@ -395,53 +443,44 @@ The database runs PostgreSQL 16 using Spring Data JDBC. Key schema decisions fro
 Backend Build:
   Directory: D:\Coding\Milkis\backend
   Command:   ./gradlew.bat test
-  Result:    BUILD SUCCESSFUL (21 actionable tasks up-to-date, 0 failures)
-  Coverage:  15 test suites passing (Domain, Persist, Security, App-API including RouteControllerTest)
+  Result:    BUILD SUCCESSFUL (21 actionable tasks executed/up-to-date, 0 failures)
+  Coverage:  All test suites passing (Domain, Persist, Security, App-API including DeviceControllerTest, PushNotificationServiceTest, HelperControllerTest, MonthlyStatementTest)
 
 Android Build:
   Directory: D:\Coding\Milkis\android
   Command:   ./gradlew.bat testDebugUnitTest assembleDebug
-  Result:    BUILD SUCCESSFUL (66 actionable tasks up-to-date/executed, 0 failures)
-  Coverage:  5 unit test suites passing (Auth, Authenticator, SyncEngine, MoneyMath, UuidV7)
+  Result:    BUILD SUCCESSFUL (75 actionable tasks executed/up-to-date, 0 failures)
+  Coverage:  All unit tests passing (Auth, Authenticator, SyncEngine, MoneyMath, UuidV7, Contacts, Device, Helper, Statement)
 ```
 
 ---
 
-## 11. Any Unfinished or Partially Implemented Work
+## 11. Completed Work: PR 19 - PR 22
 
-- **PR 11 (Household Live Screen)**: UI layout completed ([HouseholdShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/household/HouseholdShell.kt)), but not observing Room database flows or emitting sync mutations on button taps.
-- **PR 12 (Auto-Confirm Worker)**: Invariants specified in design doc, but scheduled job to transition entries past `auto_confirm_at` to `AUTO_CONFIRMED` and entries past `dispute_until` to `LOCKED` is not yet implemented.
-- **PR 15 (Cash & Payments)**: Data models exist in DB and entities, but REST controller and balance calculation service are not yet implemented.
-
----
-
-## 12. Exact Next Recommended Steps
-
-To continue development sequentially without violating existing architecture or PR dependencies, the next agent should execute the following steps in order:
-
-### Step 1: Implement PR 11 — Household Ledger UI
-1. **Android Household Screen Wiring**:
-   - In `android/app/src/main/kotlin/in/saajhakhata/app/household/HouseholdShell.kt`, observe `ledgerEntryDao.observeRecentForDebtor(...)` for the caller's bound `debtor_id`.
-   - Display today's actual delivery status (`PENDING_CONFIRM`, `CONFIRMED`, `DISPUTED`).
-   - Wire the giant "हाँ" confirm button to invoke `SyncEngine.enqueueMutation` with `ENTRY_CONFIRM`.
-   - Wire the "गलत" dispute button to show a reason picker and submit `ENTRY_DISPUTE`.
-   - Connect the Month Due summary card to calculate `sum(amount_paise)` of live entries for the current calendar month.
-
-### Step 2: Implement PR 12 — Auto-Confirm & Locked Worker
-1. **Scheduled Confirmation Job**:
-   - Create `AutoConfirmWorker` in `backend/app-api/src/main/kotlin/in/saajhakhata/api/ledger/AutoConfirmWorker.kt`.
-   - Run a scheduled job (e.g. every 15 minutes) executing:
-     - `UPDATE ledger_entry SET confirm_state = 'AUTO_CONFIRMED', confirmed_via = 'AUTO' WHERE confirm_state = 'PENDING_CONFIRM' AND auto_confirm_at <= now()`.
-     - `UPDATE ledger_entry SET confirm_state = 'LOCKED' WHERE confirm_state IN ('CONFIRMED', 'AUTO_CONFIRMED', 'DISPUTED') AND dispute_until <= now()`.
-   - Emit corresponding `sync_event` records so clients pull the updated states.
-
-### Step 3: Implement PR 15 — Cash Payments & Balance Calculation
-1. **Payment Controller & Service**:
-   - Create `PaymentController` in `backend/app-api/src/main/kotlin/in/saajhakhata/api/payment/PaymentController.kt`.
-   - Expose `POST /v1/payments/cash` to allow vendors to record received cash (verifying `tenant.helper_can_cash` if caller is `HELPER`).
-   - Compute running debtor balances: `Total Billed (non-voided actuals) - Total Posted (cash + captured UPI)`.
-2. **Android Collect Tab**:
-   - In `android/app/src/main/kotlin/in/saajhakhata/app/vendor/VendorShell.kt`, implement `VendorCollectScreen` to list debtors with positive balances and allow quick cash recording.
+- **PR 19 (Android Contacts Import Screen)**:
+  - Added `READ_CONTACTS` permission to `AndroidManifest.xml`.
+  - Implemented `DeviceContactReader.kt` extracting names and phone numbers with deduplication and normalization.
+  - Implemented `ContactsImportScreen.kt` with explicit DPDP consent banner, search filter, selection tracking, and import confirmation.
+  - Wired to `POST /v1/debtors/import-contacts` with empty route/Khata shortcuts in `VendorShell.kt`.
+- **PR 20 (FCM Push Routing)**:
+  - Added Flyway migration `V002__user_device_token.sql` and `UserDeviceTokenEntity` / `UserDeviceTokenRepository`.
+  - Implemented `DeviceController.kt` (`POST /v1/devices/fcm-token` and `DELETE /v1/devices/{deviceId}/fcm-token`).
+  - Implemented `PushNotificationService.kt` routing per §16 push routing matrix (token present => FCM only, no WA confirm_request; helper cash recording => immediate owner alert).
+  - Wired in `PaymentService.kt` and client-side `DeviceApiService.kt` / `SaajhaKhataNotificationManager.kt`.
+- **PR 21 (Helper Management UI & Backend)**:
+  - Implemented `HelperController.kt` (`GET /v1/helpers`, `POST /v1/helpers`, `POST /v1/helpers/{id}/revoke`).
+  - Implemented `TenantController.kt` (`GET /v1/tenants/settings` and `PATCH /v1/tenants/settings` for `helper_can_cash`).
+  - Enforced plan seating via `PlanGuard` (counting only `ACTIVE` helpers against plan cap).
+  - Built Android UI in `VendorSettingsScreen`: staff list, active/revoked badges, revoke confirmation dialog, invite dialog by phone, and `helper_can_cash` switch toggle.
+- **PR 22 (Monthly Statements & Reports)**:
+  - Added statement and date-range queries to `LedgerEntryRepository` and `PaymentRepository`.
+  - Implemented `StatementService.kt` calculating exact opening balance, non-VOIDED delivery line items, POSTED payments, and closing balance with mathematical continuity across months.
+  - Formatted customer text statement with Latin digits and mandatory legal disclaimer:
+    `*बाद में सुधार होने पर बकाया बदल सकता है। अभी बकाया ऐप में देखें।*`
+  - Created `StatementController.kt` (`GET /v1/debtors/{id}/statement?ym=YYYY-MM`, `POST /v1/debtors/{id}/statement/dispatch?ym=YYYY-MM`).
+  - Created `ReportController.kt` (`GET /v1/reports/month?ym=YYYY-MM`) gated by `PlanGuard`.
+  - Added `StatementApiService.kt` and `StatementApiModels.kt` to Android client.
+  - Verified comprehensive tests in `MonthlyStatementTest.kt` ensuring mathematical invariants, month continuity, and plan gating.
 
 ---
 

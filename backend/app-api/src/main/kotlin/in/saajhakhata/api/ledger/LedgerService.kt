@@ -11,6 +11,7 @@ import `in`.saajhakhata.persist.repository.DebtorRepository
 import `in`.saajhakhata.persist.repository.IntentRepository
 import `in`.saajhakhata.persist.repository.ItemRepository
 import `in`.saajhakhata.persist.repository.LedgerEntryRepository
+import `in`.saajhakhata.persist.repository.PaymentRepository
 import `in`.saajhakhata.persist.repository.SyncEventRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
 import `in`.saajhakhata.security.jwt.AuthenticatedUser
@@ -33,6 +34,7 @@ import kotlin.math.abs
 @Service
 class LedgerService(
     private val ledgerEntryRepository: LedgerEntryRepository,
+    private val paymentRepository: PaymentRepository,
     private val tenantRepository: TenantRepository,
     private val syncEventRepository: SyncEventRepository,
     private val debtorRepository: DebtorRepository,
@@ -533,7 +535,9 @@ class LedgerService(
         val entries = ledgerEntryRepository.findAllByTenantIdAndDebtorIdOrderByServiceDateDesc(tenantId, debtorId)
 
         val billedStates = setOf("PENDING_CONFIRM", "CONFIRMED", "AUTO_CONFIRMED", "DISPUTED", "LOCKED")
-        val balancePaise = entries.filter { it.confirmState in billedStates }.sumOf { it.amountPaise }
+        val billedPaise = entries.filter { it.confirmState in billedStates }.sumOf { it.amountPaise }
+        val paidPaise = paymentRepository.sumPostedByDebtor(tenantId, debtorId)
+        val balancePaise = billedPaise - paidPaise
 
         val dtos = entries.map {
             LedgerEntryDto(

@@ -63,6 +63,37 @@ data class EntryActualPayload(
     val amount_paise: Long? = null
 )
 
+data class EntryConfirmPayload(
+    val entry_id: UUID,
+    val qty_milli: Long? = null
+)
+
+data class EntryDisputePayload(
+    val entry_id: UUID,
+    val reason: String? = null
+)
+
+data class SkipUpsertPayload(
+    val debtor_id: UUID,
+    val from_date: LocalDate,
+    val to_date: LocalDate,
+    val note: String? = null
+)
+
+data class IntentUpsertPayload(
+    val debtor_id: UUID,
+    val item_id: UUID,
+    val service_date: LocalDate,
+    val qty_milli: Long
+)
+
+data class PaymentCashPayload(
+    val debtor_id: UUID,
+    val amount_paise: Long,
+    val collected_at: Instant? = null,
+    val note: String? = null
+)
+
 data class ItemSnapshotDto(
     val id: UUID,
     val sku: String,

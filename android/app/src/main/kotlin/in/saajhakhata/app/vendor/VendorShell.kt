@@ -7,22 +7,42 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountBox
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import java.util.Calendar
+import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ShoppingCart
+import `in`.saajhakhata.app.report.ui.ErpExportDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import `in`.saajhakhata.app.vendor.ui.VendorDashboardScreen
+import `in`.saajhakhata.app.vendor.ui.VendorOrderScreen
+import `in`.saajhakhata.app.vendor.ui.VendorProductsScreen
+import `in`.saajhakhata.app.network.model.CreateDebtorRequest
+import java.util.UUID
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,16 +69,33 @@ import `in`.saajhakhata.app.session.SessionData
 
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
+import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import `in`.saajhakhata.app.sync.SyncEngine
 import `in`.saajhakhata.app.sync.SyncWorker
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.LaunchedEffect
+import `in`.saajhakhata.app.network.ApiClient
+import `in`.saajhakhata.app.network.model.HelperDto
+import `in`.saajhakhata.app.network.model.InviteHelperRequest
+import `in`.saajhakhata.app.network.model.UpdateTenantSettingsRequest
+import `in`.saajhakhata.app.session.SessionManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -68,10 +105,11 @@ sealed class VendorTab(
     val titleRes: Int,
     val icon: ImageVector
 ) {
-    data object Route : VendorTab(R.string.tab_route, Icons.AutoMirrored.Filled.List)
+    data object Dashboard : VendorTab(R.string.tab_dashboard, Icons.Default.Home)
+    data object Order : VendorTab(R.string.tab_order, Icons.Default.Edit)
+    data object Delivery : VendorTab(R.string.tab_delivery, Icons.AutoMirrored.Filled.List)
     data object Khata : VendorTab(R.string.tab_khata, Icons.Default.AccountBox)
-    data object Collect : VendorTab(R.string.tab_collect, Icons.Default.CheckCircle)
-    data object Settings : VendorTab(R.string.tab_settings, Icons.Default.Settings)
+    data object Products : VendorTab(R.string.tab_products, Icons.Default.ShoppingCart)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,9 +126,12 @@ fun VendorShell(
     val pendingCount by db.syncMutationDao().countPending(tenantId).collectAsState(initial = 0)
     val conflicts by db.syncMutationDao().observeConflicts(tenantId).collectAsState(initial = emptyList())
 
-    val tabs = listOf(VendorTab.Route, VendorTab.Khata, VendorTab.Collect, VendorTab.Settings)
+    val tabs = listOf(VendorTab.Dashboard, VendorTab.Order, VendorTab.Delivery, VendorTab.Khata, VendorTab.Products)
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val currentTab = tabs[selectedTabIndex]
+    var showContactsImport by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -111,6 +152,35 @@ fun VendorShell(
                     }
                 },
                 actions = {
+                    // Import Contacts action for owner
+                    if (sessionData.activeRole == "OWNER") {
+                        IconButton(onClick = { showContactsImport = true }) {
+                            Icon(
+                                imageVector = Icons.Default.AccountBox,
+                                contentDescription = stringResource(R.string.contacts_import_title),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    // ERP Export Reports Trigger
+                    IconButton(onClick = { showExportDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = stringResource(R.string.erp_export_title),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    // Settings Dialog Trigger
+                    IconButton(onClick = { showSettingsDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = stringResource(R.string.tab_settings),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     // Sync Status Indicator & Manual trigger
                     IconButton(
                         onClick = { SyncWorker.enqueueExpedited(context) }
@@ -175,23 +245,95 @@ fun VendorShell(
                 .padding(16.dp)
         ) {
             when (currentTab) {
-                VendorTab.Route -> VendorRouteScreen(sessionData, conflictsCount = conflicts.size)
-                VendorTab.Khata -> VendorKhataScreen()
-                VendorTab.Collect -> VendorCollectScreen()
-                VendorTab.Settings -> VendorSettingsScreen(
+                VendorTab.Dashboard -> VendorDashboardScreen(sessionData = sessionData)
+                VendorTab.Order -> VendorOrderScreen(sessionData = sessionData)
+                VendorTab.Delivery -> VendorDeliveryScreen(
                     sessionData = sessionData,
-                    onOpenRoleSwitcher = onOpenRoleSwitcher,
-                    onLogout = onLogout
+                    conflictsCount = conflicts.size,
+                    onOpenContactsImport = { showContactsImport = true }
                 )
+                VendorTab.Khata -> VendorKhataScreen(
+                    sessionData = sessionData,
+                    onOpenContactsImport = { showContactsImport = true }
+                )
+                VendorTab.Products -> VendorProductsScreen(sessionData = sessionData)
+            }
+        }
+    }
+
+    if (showContactsImport) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showContactsImport = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            `in`.saajhakhata.app.contacts.ui.ContactsImportScreen(
+                onDismiss = { showContactsImport = false },
+                onImportFinished = { showContactsImport = false }
+            )
+        }
+    }
+
+    if (showExportDialog) {
+        ErpExportDialog(
+            sessionData = sessionData,
+            onDismiss = { showExportDialog = false }
+        )
+    }
+
+    if (showSettingsDialog) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showSettingsDialog = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = stringResource(R.string.tab_settings),
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { showSettingsDialog = false }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Close settings"
+                                )
+                            }
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    ) {
+                        VendorSettingsScreen(
+                            sessionData = sessionData,
+                            onOpenRoleSwitcher = {
+                                showSettingsDialog = false
+                                onOpenRoleSwitcher()
+                            },
+                            onLogout = {
+                                showSettingsDialog = false
+                                onLogout()
+                            }
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun VendorRouteScreen(
+fun VendorDeliveryScreen(
     sessionData: SessionData,
-    conflictsCount: Int = 0
+    conflictsCount: Int = 0,
+    onOpenContactsImport: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val db = remember { SaajhaKhataDatabase.getInstance(context) }
@@ -209,11 +351,8 @@ fun VendorRouteScreen(
     val items by db.itemDao().observeActiveItems(tenantId).collectAsState(initial = emptyList())
     val liveEntries by db.ledgerEntryDao().observeLiveByDate(tenantId, todayIst).collectAsState(initial = emptyList())
 
-    val liveEntriesByDebtor = remember(liveEntries) { liveEntries.associateBy { it.debtorId } }
-    val primaryMilkItem = remember(items) { items.firstOrNull { it.sku == "milk" } ?: items.firstOrNull() }
-
-    val steppedQuantities = remember { mutableStateMapOf<String, Long>() }
-
+    val liveEntriesByDebtor = remember(liveEntries) { liveEntries.groupBy { it.debtorId } }
+    val itemsById = remember(items) { items.associateBy { it.id } }
     val totalDoors = debtors.size
     val recordedDoors = debtors.count { liveEntriesByDebtor.containsKey(it.id) }
     val pendingDoors = maxOf(0, totalDoors - recordedDoors)
@@ -268,7 +407,7 @@ fun VendorRouteScreen(
                 Text(
                     text = String.format(
                         Locale.US,
-                        "%s: %d doors  •  Recorded: %d  •  Pending: %d",
+                        "%s: %d  •  Recorded: %d  •  Pending: %d",
                         stringResource(R.string.route_stats_prefix),
                         totalDoors,
                         recordedDoors,
@@ -292,11 +431,23 @@ fun VendorRouteScreen(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
-            Text(
-                text = todayIst,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (sessionData.activeRole == "OWNER") {
+                    TextButton(onClick = onOpenContactsImport) {
+                        Text(
+                            text = stringResource(R.string.btn_import_from_contacts),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = todayIst,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -326,8 +477,18 @@ fun VendorRouteScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = { SyncWorker.enqueueExpedited(context) }
+                    if (sessionData.activeRole == "OWNER") {
+                        Button(
+                            onClick = onOpenContactsImport,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text(stringResource(R.string.btn_import_from_contacts))
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    OutlinedButton(
+                        onClick = { SyncWorker.enqueueExpedited(context) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Text(stringResource(R.string.sync_syncing))
                     }
@@ -339,17 +500,8 @@ fun VendorRouteScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(debtors, key = { it.id }) { debtor ->
-                    val liveEntry = liveEntriesByDebtor[debtor.id]
-                    val isRecorded = liveEntry != null
-
-                    val targetItem = primaryMilkItem
-                    val stepMilli = targetItem?.stepMilli ?: 500L
-                    val maxQtyMilli = targetItem?.maxQtyMilli ?: 100000L
-                    val unitCode = targetItem?.unitCode ?: "L"
-
-                    val currentQty = steppedQuantities[debtor.id]
-                        ?: liveEntry?.qtyMilli
-                        ?: 1500L // 1.5 L default
+                    val debtorOrders = liveEntriesByDebtor[debtor.id] ?: emptyList()
+                    val isDelivered = debtorOrders.isNotEmpty()
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -379,13 +531,13 @@ fun VendorRouteScreen(
                                     }
                                 }
 
-                                if (isRecorded) {
+                                if (isDelivered) {
                                     Surface(
                                         shape = MaterialTheme.shapes.small,
                                         color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
@@ -396,90 +548,51 @@ fun VendorRouteScreen(
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = stringResource(R.string.recorded_badge),
-                                                style = MaterialTheme.typography.labelSmall,
+                                                text = stringResource(R.string.delivery_status_delivered),
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                                             )
                                         }
                                     }
+                                } else {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.delivery_no_order),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Stepper Row
+                            // Items delivered / ordered today
+                            if (debtorOrders.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            val newQty = maxOf(0L, currentQty - stepMilli)
-                                            steppedQuantities[debtor.id] = newQty
-                                        },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Text(
-                                            text = "−",
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-
-                                    Text(
-                                        text = formatQuantity(currentQty, unitCode),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-
-                                    IconButton(
-                                        onClick = {
-                                            val newQty = minOf(maxQtyMilli, currentQty + stepMilli)
-                                            steppedQuantities[debtor.id] = newQty
-                                        },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Text(
-                                            text = "+",
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-
-                                Button(
-                                    onClick = {
-                                        targetItem?.let { item ->
-                                            scope.launch {
-                                                syncEngine.recordActualOptimistic(
-                                                    tenantId = tenantId,
-                                                    debtorId = debtor.id,
-                                                    itemId = item.id,
-                                                    serviceDate = todayIst,
-                                                    qtyMilli = currentQty
-                                                )
-                                                SyncWorker.enqueueExpedited(context)
-                                            }
+                                    debtorOrders.forEach { order ->
+                                        val itm = itemsById[order.itemId]
+                                        val unitCode = itm?.unitCode ?: "L"
+                                        Surface(
+                                            shape = MaterialTheme.shapes.extraSmall,
+                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                                        ) {
+                                            Text(
+                                                text = "${itm?.name ?: "Item"}: ${formatQuantity(order.qtyMilli, unitCode)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
                                         }
-                                    },
-                                    modifier = Modifier.height(48.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isRecorded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                                    )
-                                ) {
-                                    Text(
-                                        text = if (isRecorded) stringResource(R.string.btn_record) + " ✓" else stringResource(R.string.btn_record),
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -497,44 +610,1194 @@ private fun formatQuantity(qtyMilli: Long, unitCode: String): String {
 }
 
 @Composable
-fun VendorKhataScreen() {
+fun VendorKhataScreen(
+    sessionData: SessionData,
+    onOpenContactsImport: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val db = remember { SaajhaKhataDatabase.getInstance(context) }
+    val syncEngine = remember { SyncEngine.getInstance(context) }
+    val scope = rememberCoroutineScope()
+    val sessionManager = remember { SessionManager.getInstance(context) }
+    val debtorApi = remember { ApiClient.createDebtorApiService(sessionManager) }
+    val tenantId = sessionData.activeTenantId ?: ""
+
+    val debtors by db.debtorDao().observeActiveDebtors(tenantId).collectAsState(initial = emptyList())
+    val billedTotals by db.ledgerEntryDao().observeAllDebtorBilledTotals(tenantId).collectAsState(initial = emptyList())
+    val paidTotals by db.paymentDao().observeAllDebtorPaidTotals(tenantId).collectAsState(initial = emptyList())
+
+    val billedMap = remember(billedTotals) { billedTotals.associate { it.debtor_id to it.total_billed_paise } }
+    val paidMap = remember(paidTotals) { paidTotals.associate { it.debtor_id to it.total_paid_paise } }
+
+    val totalBilled = billedMap.values.sum()
+    val totalPaid = paidMap.values.sum()
+    val netKhataPaise = totalBilled - totalPaid
+
+    var showAddCustomerDialog by remember { mutableStateOf(false) }
+    var selectedDebtorForPayment by remember { mutableStateOf<DebtorEntity?>(null) }
+    var selectedDebtorForHistory by remember { mutableStateOf<DebtorEntity?>(null) }
+    var debtorToDelete by remember { mutableStateOf<DebtorEntity?>(null) }
+
     Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier.fillMaxSize()
     ) {
-        Text(
-            text = stringResource(R.string.tab_khata),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = stringResource(R.string.tab_khata),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Total Khata Balance: ${formatMoney(netKhataPaise)}",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Customers (${debtors.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { showAddCustomerDialog = true },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.btn_add_customer),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (sessionData.activeRole == "OWNER") {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    TextButton(onClick = onOpenContactsImport) {
+                        Text(
+                            text = stringResource(R.string.btn_import_from_contacts),
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Total Khata Balance: ₹14,250.00",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.primary
+
+        if (debtors.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = stringResource(R.string.empty_route_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(onClick = { showAddCustomerDialog = true }) {
+                        Text(stringResource(R.string.btn_add_customer))
+                    }
+                    if (sessionData.activeRole == "OWNER") {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(onClick = onOpenContactsImport) {
+                            Text(stringResource(R.string.btn_import_from_contacts))
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(debtors, key = { it.id }) { debtor ->
+                    val billed = billedMap[debtor.id] ?: 0L
+                    val paid = paidMap[debtor.id] ?: 0L
+                    val due = billed - paid
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedDebtorForHistory = debtor },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = debtor.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                debtor.phone?.let {
+                                    Text(
+                                        text = it,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Due: ${formatMoney(due)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (due > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { debtorToDelete = debtor },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = stringResource(R.string.dialog_delete_customer_title),
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Button(
+                                    onClick = { selectedDebtorForPayment = debtor },
+                                    modifier = Modifier.height(40.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.collect_record_cash),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddCustomerDialog) {
+        AddCustomerDialog(
+            onDismiss = { showAddCustomerDialog = false },
+            onSubmit = { name, phone, address ->
+                scope.launch {
+                    try {
+                        val resp = debtorApi.createDebtor(
+                            CreateDebtorRequest(
+                                name = name,
+                                phone = phone,
+                                address = address
+                            )
+                        )
+                        val serverId = if (resp.isSuccessful && resp.body() != null) {
+                            resp.body()!!.id
+                        } else {
+                            UUID.randomUUID().toString()
+                        }
+                        val nextSeq = (debtors.maxOfOrNull { it.routeSeq } ?: 0) + 1
+                        val debtorEntity = DebtorEntity(
+                            id = serverId,
+                            tenantId = tenantId,
+                            name = name,
+                            phone = phone,
+                            routeSeq = nextSeq,
+                            balancePaise = 0L,
+                            isActive = true
+                        )
+                        db.debtorDao().upsert(debtorEntity)
+                        SyncWorker.enqueueExpedited(context)
+                        showAddCustomerDialog = false
+                    } catch (e: Exception) {
+                        val offlineId = UUID.randomUUID().toString()
+                        val nextSeq = (debtors.maxOfOrNull { it.routeSeq } ?: 0) + 1
+                        val debtorEntity = DebtorEntity(
+                            id = offlineId,
+                            tenantId = tenantId,
+                            name = name,
+                            phone = phone,
+                            routeSeq = nextSeq,
+                            balancePaise = 0L,
+                            isActive = true
+                        )
+                        db.debtorDao().upsert(debtorEntity)
+                        showAddCustomerDialog = false
+                    }
+                }
+            }
+        )
+    }
+
+    selectedDebtorForHistory?.let { debtor ->
+        CustomerHistoryDialog(
+            debtor = debtor,
+            sessionData = sessionData,
+            onDismiss = { selectedDebtorForHistory = null },
+            onRecordPayment = { d -> selectedDebtorForPayment = d }
+        )
+    }
+
+    selectedDebtorForPayment?.let { debtor ->
+        val currentDue = maxOf(0L, (billedMap[debtor.id] ?: 0L) - (paidMap[debtor.id] ?: 0L))
+        RecordCashDialog(
+            debtor = debtor,
+            currentDuePaise = currentDue,
+            onDismiss = { selectedDebtorForPayment = null },
+            onSubmit = { amountPaise, notes ->
+                scope.launch {
+                    syncEngine.recordCashPaymentOptimistic(
+                        tenantId = tenantId,
+                        debtorId = debtor.id,
+                        amountPaise = amountPaise,
+                        note = notes
+                    )
+                    SyncWorker.enqueueExpedited(context)
+                    selectedDebtorForPayment = null
+                }
+            }
+        )
+    }
+
+    if (debtorToDelete != null) {
+        val target = debtorToDelete!!
+        AlertDialog(
+            onDismissRequest = { debtorToDelete = null },
+            title = {
+                Text(
+                    text = stringResource(R.string.dialog_delete_customer_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.dialog_delete_customer_desc, target.name),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val debtorId = target.id
+                        debtorToDelete = null
+                        scope.launch {
+                            try {
+                                // 1. Restore stock for all unvoided orders of this customer
+                                val liveEntries = db.ledgerEntryDao().getLiveByDebtor(tenantId, debtorId)
+                                for (entry in liveEntries) {
+                                    val item = db.itemDao().findById(tenantId, entry.itemId)
+                                    if (item != null && item.stockQtyMilli != null) {
+                                        val restoredStock = item.stockQtyMilli + entry.qtyMilli
+                                        db.itemDao().updateStock(tenantId, item.id, restoredStock)
+                                    }
+                                }
+                                // 2. Void all entries
+                                db.ledgerEntryDao().voidAllForDebtor(tenantId, debtorId)
+                                // 3. Delete debtor
+                                db.debtorDao().delete(tenantId, debtorId)
+                                debtorApi.deleteDebtor(debtorId)
+                                SyncWorker.enqueueExpedited(context)
+                            } catch (e: Exception) {
+                                android.util.Log.e("VendorKhata", "Error deleting customer", e)
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_delete_confirm),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onError
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { debtorToDelete = null }) {
+                    Text(text = stringResource(R.string.btn_cancel))
+                }
+            }
         )
     }
 }
 
+enum class KhataPeriodFilter {
+    THIS_MONTH,
+    LAST_MONTH,
+    ALL_TIME
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VendorCollectScreen() {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+private fun CustomerHistoryDialog(
+    debtor: DebtorEntity,
+    sessionData: SessionData,
+    onDismiss: () -> Unit,
+    onRecordPayment: (DebtorEntity) -> Unit
+) {
+    val context = LocalContext.current
+    val db = remember { SaajhaKhataDatabase.getInstance(context) }
+    val syncEngine = remember { SyncEngine.getInstance(context) }
+    val scope = rememberCoroutineScope()
+    val tenantId = sessionData.activeTenantId ?: ""
+
+    var selectedPeriod by remember { mutableStateOf(KhataPeriodFilter.THIS_MONTH) }
+    var orderToVoid by remember { mutableStateOf<LedgerEntryEntity?>(null) }
+
+    val istZone = remember { TimeZone.getTimeZone("Asia/Kolkata") }
+    val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = istZone } }
+    val paymentDateTimeFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US).apply { timeZone = istZone } }
+
+    val (startDateStr, endDateStr) = remember(selectedPeriod) {
+        val cal = Calendar.getInstance(istZone)
+        when (selectedPeriod) {
+            KhataPeriodFilter.THIS_MONTH -> {
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                val start = sdf.format(cal.time)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = sdf.format(cal.time)
+                Pair(start, end)
+            }
+            KhataPeriodFilter.LAST_MONTH -> {
+                cal.add(Calendar.MONTH, -1)
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                val start = sdf.format(cal.time)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = sdf.format(cal.time)
+                Pair(start, end)
+            }
+            KhataPeriodFilter.ALL_TIME -> Pair("", "")
+        }
+    }
+
+    val orders by remember(selectedPeriod, startDateStr, endDateStr) {
+        if (selectedPeriod == KhataPeriodFilter.ALL_TIME) {
+            db.ledgerEntryDao().observeLiveByDebtorAll(tenantId, debtor.id)
+        } else {
+            db.ledgerEntryDao().observeLiveByDebtorBetween(tenantId, debtor.id, startDateStr, endDateStr)
+        }
+    }.collectAsState(initial = emptyList())
+
+    val rawPayments by db.paymentDao().observePaymentsByDebtor(tenantId, debtor.id).collectAsState(initial = emptyList())
+
+    val filteredPayments = remember(rawPayments, selectedPeriod, startDateStr, endDateStr) {
+        if (selectedPeriod == KhataPeriodFilter.ALL_TIME) {
+            rawPayments
+        } else {
+            rawPayments.filter { p ->
+                val pDate = sdf.format(Date(p.postedAt))
+                pDate in startDateStr..endDateStr
+            }
+        }
+    }
+
+    val items by db.itemDao().observeActiveItems(tenantId).collectAsState(initial = emptyList())
+    val itemsById = remember(items) { items.associateBy { it.id } }
+
+    val periodBilledPaise = remember(orders) { orders.sumOf { it.amountPaise } }
+    val periodPaidPaise = remember(filteredPayments) { filteredPayments.sumOf { it.amountPaise } }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Text(
-            text = stringResource(R.string.tab_collect),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "UPI Collection: ₹3,500.00  •  Cash: ₹1,200.00",
-            style = MaterialTheme.typography.bodyLarge
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.9f),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = debtor.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!debtor.phone.isNullOrBlank()) {
+                            Text(
+                                text = debtor.phone,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Period Filter Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedPeriod == KhataPeriodFilter.THIS_MONTH,
+                        onClick = { selectedPeriod = KhataPeriodFilter.THIS_MONTH },
+                        label = { Text(stringResource(R.string.filter_this_month)) }
+                    )
+                    FilterChip(
+                        selected = selectedPeriod == KhataPeriodFilter.LAST_MONTH,
+                        onClick = { selectedPeriod = KhataPeriodFilter.LAST_MONTH },
+                        label = { Text(stringResource(R.string.filter_last_month)) }
+                    )
+                    FilterChip(
+                        selected = selectedPeriod == KhataPeriodFilter.ALL_TIME,
+                        onClick = { selectedPeriod = KhataPeriodFilter.ALL_TIME },
+                        label = { Text(stringResource(R.string.filter_all_time)) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Period Summary Card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "${stringResource(R.string.order_history)} (${orders.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatMoney(periodBilledPaise),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.payment_history),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatMoney(periodPaidPaise),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        Column {
+                            val netDiff = periodBilledPaise - periodPaidPaise
+                            Text(
+                                text = "Period Net",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatMoney(netDiff),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (netDiff > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Transaction list (Orders & Payments)
+                val totalItemsCount = orders.size + filteredPayments.size
+                if (totalItemsCount == 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.no_history_records),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Display Orders
+                        if (orders.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "${stringResource(R.string.order_history)} (${orders.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            items(orders, key = { it.id }) { order ->
+                                val itm = itemsById[order.itemId]
+                                val unitCode = itm?.unitCode ?: "L"
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = itm?.name ?: "Product",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = MaterialTheme.shapes.extraSmall,
+                                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                                ) {
+                                                    Text(
+                                                        text = order.serviceDate,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = "${formatQuantity(order.qtyMilli, unitCode)} × ${formatMoney(order.ratePaise)}/$unitCode",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = formatMoney(order.amountPaise),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            IconButton(
+                                                onClick = { orderToVoid = order },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = stringResource(R.string.dialog_void_order_title),
+                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Display Payments
+                        if (filteredPayments.isNotEmpty()) {
+                            item {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${stringResource(R.string.payment_history)} (${filteredPayments.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            items(filteredPayments, key = { it.id }) { payment ->
+                                val dateFormatted = paymentDateTimeFormat.format(Date(payment.postedAt))
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
+                                    ),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.collect_record_cash),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = dateFormatted + (payment.note?.let { " • $it" } ?: ""),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "+ ${formatMoney(payment.amountPaise)}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Inline confirmation card to void order & restore stock, or record cash button
+                if (orderToVoid != null) {
+                    val entry = orderToVoid!!
+                    val itm = itemsById[entry.itemId]
+                    val unitCode = itm?.unitCode ?: "L"
+                    val qtyFormatted = formatQuantity(entry.qtyMilli, unitCode)
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(R.string.dialog_void_order_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.dialog_void_order_desc, "$qtyFormatted ${itm?.name ?: ""}"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { orderToVoid = null }) {
+                                    Text(
+                                        text = stringResource(R.string.btn_cancel),
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        val targetEntry = entry
+                                        orderToVoid = null
+                                        scope.launch {
+                                            try {
+                                                // 1. Restore stock to product
+                                                val currentItem = db.itemDao().findById(tenantId, targetEntry.itemId)
+                                                if (currentItem != null && currentItem.stockQtyMilli != null) {
+                                                    val restoredStock = currentItem.stockQtyMilli + targetEntry.qtyMilli
+                                                    db.itemDao().updateStock(tenantId, currentItem.id, restoredStock)
+                                                }
+                                                // 2. Void ledger entry in Room
+                                                db.ledgerEntryDao().voidEntry(tenantId, targetEntry.id)
+                                                // 3. Record optimistic actual with 0L for sync
+                                                syncEngine.recordActualOptimistic(
+                                                    tenantId = tenantId,
+                                                    debtorId = targetEntry.debtorId,
+                                                    itemId = targetEntry.itemId,
+                                                    serviceDate = targetEntry.serviceDate,
+                                                    qtyMilli = 0L
+                                                )
+                                                SyncWorker.enqueueExpedited(context)
+                                            } catch (e: Exception) {
+                                                android.util.Log.e("VendorKhata", "Error voiding order", e)
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error
+                                    )
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.btn_delete_confirm),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onError
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Bottom button: Record cash
+                    Button(
+                        onClick = {
+                            val targetDebtor = debtor
+                            onDismiss()
+                            onRecordPayment(targetDebtor)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.collect_record_cash),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddCustomerDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (name: String, phone: String, address: String?) -> Unit
+) {
+    var nameInput by remember { mutableStateOf("") }
+    var phoneInput by remember { mutableStateOf("") }
+    var addressInput by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        title = {
+            Text(
+                text = stringResource(R.string.dialog_add_customer_title),
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = {
+                        nameInput = it
+                        errorMessage = null
+                    },
+                    label = { Text(stringResource(R.string.customer_name_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phoneInput,
+                    onValueChange = { input ->
+                        val digits = input.filter { it.isDigit() }.take(10)
+                        phoneInput = digits
+                        errorMessage = null
+                    },
+                    label = { Text(stringResource(R.string.customer_phone_label)) },
+                    prefix = { Text("+91 ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    isError = errorMessage != null,
+                    supportingText = errorMessage?.let { { Text(it) } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = addressInput,
+                    onValueChange = { addressInput = it },
+                    label = { Text(stringResource(R.string.customer_address_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSubmitting,
+                onClick = {
+                    val trimmedName = nameInput.trim()
+                    if (trimmedName.isBlank()) {
+                        errorMessage = "Enter customer name"
+                        return@Button
+                    }
+                    if (phoneInput.length != 10) {
+                        errorMessage = "Enter valid 10-digit mobile number"
+                        return@Button
+                    }
+                    isSubmitting = true
+                    onSubmit(trimmedName, "+91$phoneInput", addressInput.trim().ifBlank { null })
+                }
+            ) {
+                Text(stringResource(R.string.btn_save_customer))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
+                Text(stringResource(R.string.btn_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun VendorCollectScreen(sessionData: SessionData) {
+    val context = LocalContext.current
+    val db = remember { SaajhaKhataDatabase.getInstance(context) }
+    val syncEngine = remember { SyncEngine.getInstance(context) }
+    val scope = rememberCoroutineScope()
+    val tenantId = sessionData.activeTenantId ?: ""
+
+    val debtors by db.debtorDao().observeActiveDebtors(tenantId).collectAsState(initial = emptyList())
+    val billedTotals by db.ledgerEntryDao().observeAllDebtorBilledTotals(tenantId).collectAsState(initial = emptyList())
+    val paidTotals by db.paymentDao().observeAllDebtorPaidTotals(tenantId).collectAsState(initial = emptyList())
+
+    val billedMap = remember(billedTotals) { billedTotals.associate { it.debtor_id to it.total_billed_paise } }
+    val paidMap = remember(paidTotals) { paidTotals.associate { it.debtor_id to it.total_paid_paise } }
+
+    var selectedDebtorForPayment by remember { mutableStateOf<DebtorEntity?>(null) }
+
+    // Calculate dues per debtor: billed actuals - posted payments
+    val debtorDues = remember(debtors, billedMap, paidMap) {
+        debtors.map { debtor ->
+            val billed = billedMap[debtor.id] ?: 0L
+            val paid = paidMap[debtor.id] ?: 0L
+            val due = billed - paid
+            DebtorDueItem(debtor = debtor, duePaise = due)
+        }
+    }
+
+    val totalOutstandingPaise = remember(debtorDues) {
+        debtorDues.sumOf { maxOf(0L, it.duePaise) }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        // Hero Card: Total Customer Dues
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = stringResource(R.string.collect_total_due),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = formatMoney(totalOutstandingPaise),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Screenshot Warning Banner
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.collect_screenshot_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (debtors.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.collect_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(debtorDues, key = { it.debtor.id }) { item ->
+                    val debtor = item.debtor
+                    val due = item.duePaise
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = debtor.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                debtor.phone?.let { phone ->
+                                    if (phone.isNotBlank()) {
+                                        Text(
+                                            text = "+91 $phone",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                if (due > 0L) {
+                                    Text(
+                                        text = formatMoney(due),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.collect_settled),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { selectedDebtorForPayment = debtor },
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Text(stringResource(R.string.collect_record_cash))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Cash Recording Dialog
+    selectedDebtorForPayment?.let { debtor ->
+        val currentDue = maxOf(0L, (billedMap[debtor.id] ?: 0L) - (paidMap[debtor.id] ?: 0L))
+        RecordCashDialog(
+            debtor = debtor,
+            currentDuePaise = currentDue,
+            onDismiss = { selectedDebtorForPayment = null },
+            onSubmit = { amountPaise, notes ->
+                scope.launch {
+                    syncEngine.recordCashPaymentOptimistic(
+                        tenantId = tenantId,
+                        debtorId = debtor.id,
+                        amountPaise = amountPaise,
+                        note = notes
+                    )
+                    SyncWorker.enqueueExpedited(context)
+                    selectedDebtorForPayment = null
+                }
+            }
         )
     }
+}
+
+private data class DebtorDueItem(
+    val debtor: DebtorEntity,
+    val duePaise: Long
+)
+
+@Composable
+private fun RecordCashDialog(
+    debtor: DebtorEntity,
+    currentDuePaise: Long,
+    onDismiss: () -> Unit,
+    onSubmit: (amountPaise: Long, notes: String?) -> Unit
+) {
+    var amountInput by remember { mutableStateOf(if (currentDuePaise > 0) (currentDuePaise / 100).toString() else "") }
+    var notesInput by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val quickAmounts = listOf(100L, 200L, 500L)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = stringResource(R.string.collect_record_cash),
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = debtor.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (currentDuePaise > 0) {
+                    Text(
+                        text = "Due: ${formatMoney(currentDuePaise)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = amountInput,
+                    onValueChange = { input ->
+                        amountInput = input.filter { it.isDigit() }
+                        errorMessage = null
+                    },
+                    label = { Text(stringResource(R.string.collect_amount_label)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = errorMessage != null,
+                    supportingText = errorMessage?.let { { Text(it) } },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Quick chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickAmounts.forEach { amt ->
+                        SuggestionChip(
+                            onClick = { amountInput = amt.toString() },
+                            label = { Text("₹$amt") }
+                        )
+                    }
+                    if (currentDuePaise > 0) {
+                        val fullDueRupees = currentDuePaise / 100
+                        SuggestionChip(
+                            onClick = { amountInput = fullDueRupees.toString() },
+                            label = { Text(stringResource(R.string.collect_full_due)) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = notesInput,
+                    onValueChange = { notesInput = it },
+                    label = { Text(stringResource(R.string.collect_note_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amountLong = amountInput.toLongOrNull() ?: 0L
+                    if (amountLong <= 0L) {
+                        errorMessage = "Enter valid amount"
+                        return@Button
+                    }
+                    val amountPaise = amountLong * 100L
+                    onSubmit(amountPaise, notesInput.trim().ifBlank { null })
+                }
+            ) {
+                Text(stringResource(R.string.collect_submit_button))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.btn_cancel))
+            }
+        }
+    )
+}
+
+private fun formatMoney(amountPaise: Long): String {
+    val rupees = amountPaise / 100.0
+    return String.format(Locale.US, "₹%,.2f", rupees)
 }
 
 @Composable
@@ -543,8 +1806,43 @@ fun VendorSettingsScreen(
     onOpenRoleSwitcher: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sessionManager = remember { SessionManager.getInstance(context) }
+    val helperApi = remember { ApiClient.createHelperApiService(sessionManager) }
+
+    var helpers by remember { mutableStateOf<List<HelperDto>>(emptyList()) }
+    var helperCanCash by remember { mutableStateOf(false) }
+    var isLoadingHelpers by remember { mutableStateOf(false) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var helperToRevoke by remember { mutableStateOf<HelperDto?>(null) }
+
+    val isOwner = sessionData.activeRole == "OWNER"
+
+    LaunchedEffect(isOwner) {
+        if (isOwner) {
+            isLoadingHelpers = true
+            try {
+                val helpersRes = helperApi.listHelpers()
+                if (helpersRes.isSuccessful) {
+                    helpers = helpersRes.body() ?: emptyList()
+                }
+                val settingsRes = helperApi.getTenantSettings()
+                if (settingsRes.isSuccessful) {
+                    helperCanCash = settingsRes.body()?.helper_can_cash ?: false
+                }
+            } catch (e: Exception) {
+                // Network or auth error
+            } finally {
+                isLoadingHelpers = false
+            }
+        }
+    }
+
     Column(
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
     ) {
         Text(
             text = stringResource(R.string.tab_settings),
@@ -552,15 +1850,16 @@ fun VendorSettingsScreen(
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
+        // Account Profile Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "Phone: +91 ${sessionData.phone ?: ""}",
+                    text = "Phone: ${sessionData.phone?.let { if (it.startsWith("+91")) it else "+91 $it" } ?: ""}",
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -577,12 +1876,153 @@ fun VendorSettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Staff & Assistants section (Owner only)
+        if (isOwner) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.helper_management_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Button(
+                            onClick = { showInviteDialog = true },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.helper_invite_button),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Allow cash collection toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.helper_cash_toggle_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(R.string.helper_cash_toggle_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = helperCanCash,
+                            onCheckedChange = { isChecked ->
+                                helperCanCash = isChecked
+                                scope.launch {
+                                    try {
+                                        helperApi.updateTenantSettings(
+                                            UpdateTenantSettingsRequest(helper_can_cash = isChecked)
+                                        )
+                                    } catch (e: Exception) {
+                                        helperCanCash = !isChecked
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Assistants List
+                    if (helpers.isEmpty() && !isLoadingHelpers) {
+                        Text(
+                            text = stringResource(R.string.helper_empty_list),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        helpers.forEach { h ->
+                            val isActive = h.status == "ACTIVE"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = h.name ?: h.phone,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (!h.name.isNullOrBlank()) {
+                                        Text(
+                                            text = h.phone,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(if (isActive) R.string.helper_status_active else R.string.helper_status_revoked),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+
+                                if (isActive) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    OutlinedButton(
+                                        onClick = { helperToRevoke = h },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.helper_btn_revoke),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+        }
 
         if (sessionData.isDualRole) {
             OutlinedButton(
                 onClick = onOpenRoleSwitcher,
-                modifier = Modifier.fillMaxWidth().height(48.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
             ) {
                 Text(stringResource(R.string.switch_role_title))
             }
@@ -591,10 +2031,145 @@ fun VendorSettingsScreen(
 
         Button(
             onClick = onLogout,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
         ) {
             Text(stringResource(R.string.btn_logout))
         }
+
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    // Invite Assistant Dialog
+    if (showInviteDialog) {
+        var phoneInput by remember { mutableStateOf("") }
+        var nameInput by remember { mutableStateOf("") }
+        var inviteError by remember { mutableStateOf<String?>(null) }
+        var isSubmitting by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isSubmitting) showInviteDialog = false },
+            title = { Text(stringResource(R.string.helper_dialog_title), fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = {
+                            val digits = it.filter { c -> c.isDigit() }.take(10)
+                            phoneInput = digits
+                            inviteError = null
+                        },
+                        label = { Text(stringResource(R.string.helper_phone_label)) },
+                        prefix = { Text("+91 ") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        isError = inviteError != null,
+                        supportingText = inviteError?.let { { Text(it) } },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text(stringResource(R.string.helper_name_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        if (phoneInput.length != 10) {
+                            inviteError = "Enter 10-digit mobile number"
+                            return@Button
+                        }
+                        isSubmitting = true
+                        scope.launch {
+                            try {
+                                val res = helperApi.inviteHelper(
+                                    InviteHelperRequest(
+                                        phone = "+91$phoneInput",
+                                        name = nameInput.trim().ifBlank { null }
+                                    )
+                                )
+                                if (res.isSuccessful) {
+                                    res.body()?.let { newHelper ->
+                                        helpers = (helpers.filter { it.id != newHelper.id } + newHelper)
+                                    }
+                                    showInviteDialog = false
+                                } else {
+                                    inviteError = "Failed: ${res.code()}"
+                                }
+                            } catch (e: Exception) {
+                                inviteError = e.localizedMessage ?: "Network error"
+                            } finally {
+                                isSubmitting = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.helper_invite_button))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = { showInviteDialog = false }
+                ) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
+    }
+
+    // Revoke Assistant Confirmation Dialog
+    helperToRevoke?.let { helper ->
+        var isRevoking by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isRevoking) helperToRevoke = null },
+            title = { Text(stringResource(R.string.helper_revoke_confirm_title), fontWeight = FontWeight.Bold) },
+            text = {
+                Text(stringResource(R.string.helper_revoke_confirm_desc))
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isRevoking,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        isRevoking = true
+                        scope.launch {
+                            try {
+                                val res = helperApi.revokeHelper(helper.id)
+                                if (res.isSuccessful) {
+                                    res.body()?.let { updated ->
+                                        helpers = helpers.map { if (it.id == updated.id) updated else it }
+                                    }
+                                    helperToRevoke = null
+                                }
+                            } catch (e: Exception) {
+                                // Error
+                            } finally {
+                                isRevoking = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.helper_btn_revoke))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRevoking,
+                    onClick = { helperToRevoke = null }
+                ) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
     }
 }

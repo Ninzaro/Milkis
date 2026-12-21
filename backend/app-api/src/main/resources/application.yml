@@ -9,7 +9,7 @@ spring:
     username: ${SPRING_DATASOURCE_USERNAME:saajhakhata}
     password: ${SPRING_DATASOURCE_PASSWORD:saajhakhata_dev_password}
   flyway:
-    enabled: false # Enabled in PR 2 when migrations are added
+    enabled: ${SPRING_FLYWAY_ENABLED:true}
   data:
     redis:
       host: ${SPRING_REDIS_HOST:localhost}
@@ -26,3 +26,17 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+
+saajha:
+  features:
+    upi-collect: false
+    whatsapp-outbound: false
+  whatsapp:
+    api-token: ${WHATSAPP_API_TOKEN:}
+    phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    verify-token: ${WHATSAPP_VERIFY_TOKEN:saajha_verify_token_default}
+  razorpay:
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:saajha_webhook_secret_default}
+

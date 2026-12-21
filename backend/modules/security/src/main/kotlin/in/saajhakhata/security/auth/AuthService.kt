@@ -39,7 +39,8 @@ class AuthService(
     private val refreshTokenService: RefreshTokenService,
     private val appUserRepository: AppUserRepository,
     private val membershipRepository: MembershipRepository,
-    private val debtorRepository: DebtorRepository
+    private val debtorRepository: DebtorRepository,
+    private val firebaseTokenVerifier: `in`.saajhakhata.security.otp.FirebaseTokenVerifier
 ) {
 
     fun startOtp(
@@ -75,6 +76,25 @@ class AuthService(
             }
         }
 
+        return completeLogin(phone, deviceId)
+    }
+
+    @Transactional
+    fun verifyFirebaseToken(
+        idToken: String,
+        deviceId: String
+    ): VerifyAuthResult {
+        val identity = firebaseTokenVerifier.verifyToken(idToken)
+            ?: return VerifyAuthResult.InvalidOtp
+
+        val identifier = identity.phone
+            ?: identity.email
+            ?: "google:${identity.uid}"
+
+        return completeLogin(identifier, deviceId)
+    }
+
+    private fun completeLogin(phone: String, deviceId: String): VerifyAuthResult.Success {
         // 1. Find or create AppUser
         val user = findOrCreateUser(phone)
 
@@ -97,7 +117,7 @@ class AuthService(
         )
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     fun refreshToken(rawRefreshToken: String, deviceId: String): RefreshAuthResult {
         val refreshResult = refreshTokenService.rotateRefreshToken(rawRefreshToken, deviceId)
         if (refreshResult !is RefreshResult.Success) {
@@ -127,13 +147,14 @@ class AuthService(
         if (existing != null) return existing
 
         val now = Instant.now()
-        val newUser = AppUserEntity(
-            id = UuidV7.newId(),
+        val id = UuidV7.newId()
+        appUserRepository.insertOrUpdate(id, phone, now, now)
+        return appUserRepository.findByPhone(phone) ?: AppUserEntity(
+            id = id,
             phone = phone,
             createdAt = now,
             updatedAt = now
         )
-        return appUserRepository.save(newUser)
     }
 
     fun resolveUserRoles(userId: UUID, phone: String): List<RoleClaim> {

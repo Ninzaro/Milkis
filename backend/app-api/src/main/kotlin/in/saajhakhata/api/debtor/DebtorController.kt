@@ -25,6 +25,7 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -150,9 +151,10 @@ class DebtorController(
 
         // 1. Create or link primary membership (Invariant §6: debtor has NO phone column)
         val membership = membershipRepository.findByTenantIdAndPhoneAndRole(ctx.tenantId, normalizedPhone, "HOUSEHOLD")
-            ?: membershipRepository.save(
-                MembershipEntity(
-                    id = UuidV7.newId(),
+            ?: run {
+                val memId = UuidV7.newId()
+                membershipRepository.insert(
+                    id = memId,
                     tenantId = ctx.tenantId,
                     userId = null, // linked when household logs in
                     phone = normalizedPhone,
@@ -161,11 +163,22 @@ class DebtorController(
                     createdAt = now,
                     updatedAt = now
                 )
-            )
+                MembershipEntity(
+                    id = memId,
+                    tenantId = ctx.tenantId,
+                    userId = null,
+                    phone = normalizedPhone,
+                    role = "HOUSEHOLD",
+                    status = "ACTIVE",
+                    createdAt = now,
+                    updatedAt = now
+                )
+            }
 
         // 2. Create debtor
-        val debtor = DebtorEntity(
-            id = UuidV7.newId(),
+        val debtorId = UuidV7.newId()
+        debtorRepository.insert(
+            id = debtorId,
             tenantId = ctx.tenantId,
             primaryMembershipId = membership.id,
             name = req.name.trim(),
@@ -175,19 +188,29 @@ class DebtorController(
             createdAt = now,
             updatedAt = now
         )
-        val saved = debtorRepository.save(debtor)
 
         return ResponseEntity.status(HttpStatus.CREATED).body(
             DebtorResponse(
-                id = saved.id,
-                tenant_id = saved.tenantId,
-                name = saved.name,
-                route_seq = saved.routeSeq,
+                id = debtorId,
+                tenant_id = ctx.tenantId,
+                name = req.name.trim(),
+                route_seq = req.route_seq,
                 phone = membership.phone,
-                address = saved.address,
-                notes = saved.notes
+                address = req.address?.trim(),
+                notes = req.notes?.trim()
             )
         )
+    }
+
+    @DeleteMapping("/{id}")
+    @Transactional
+    fun deleteDebtor(@PathVariable id: UUID): ResponseEntity<Void> {
+        roleGuard.requireOwner()
+        val ctx = TenantContextHolder.require()
+        val debtor = debtorRepository.findByTenantIdAndId(ctx.tenantId, id)
+            ?: return ResponseEntity.notFound().build()
+        debtorRepository.deleteById(id)
+        return ResponseEntity.noContent().build()
     }
 
     @PostMapping("/import-contacts")
@@ -247,9 +270,10 @@ class DebtorController(
         var currentRouteSeq = debtorRepository.findMaxRouteSeqByTenantId(ctx.tenantId)
 
         for (contact in toImport) {
-            val membership = existingMemberships[contact.phone] ?: membershipRepository.save(
-                MembershipEntity(
-                    id = UuidV7.newId(),
+            val membership = existingMemberships[contact.phone] ?: run {
+                val memId = UuidV7.newId()
+                membershipRepository.insert(
+                    id = memId,
                     tenantId = ctx.tenantId,
                     userId = null,
                     phone = contact.phone,
@@ -258,35 +282,45 @@ class DebtorController(
                     createdAt = now,
                     updatedAt = now
                 )
-            )
-
-            currentRouteSeq++
-            debtorRepository.save(
-                DebtorEntity(
-                    id = UuidV7.newId(),
+                MembershipEntity(
+                    id = memId,
                     tenantId = ctx.tenantId,
-                    primaryMembershipId = membership.id,
-                    name = contact.name,
-                    routeSeq = currentRouteSeq,
+                    userId = null,
+                    phone = contact.phone,
+                    role = "HOUSEHOLD",
+                    status = "ACTIVE",
                     createdAt = now,
                     updatedAt = now
                 )
+            }
+
+            currentRouteSeq++
+            val debtorId = UuidV7.newId()
+            debtorRepository.insert(
+                id = debtorId,
+                tenantId = ctx.tenantId,
+                primaryMembershipId = membership.id,
+                name = contact.name,
+                routeSeq = currentRouteSeq,
+                address = null,
+                notes = null,
+                createdAt = now,
+                updatedAt = now
             )
         }
 
         // 5. Audit log: record COUNT ONLY, never phone numbers in logs (§17)
-        auditEventRepository.save(
-            AuditEventEntity(
-                id = UuidV7.newId(),
-                tenantId = ctx.tenantId,
-                actorUserId = ctx.user.userId,
-                actorRole = "OWNER",
-                action = "CONTACTS_IMPORT",
-                entityType = "DEBTOR",
-                entityId = ctx.tenantId,
-                details = """{"imported_count":${toImport.size},"skipped_count":$skippedCount}""",
-                createdAt = now
-            )
+        val auditId = UuidV7.newId()
+        auditEventRepository.insert(
+            id = auditId,
+            tenantId = ctx.tenantId,
+            actorUserId = ctx.user.userId,
+            actorRole = "OWNER",
+            action = "CONTACTS_IMPORT",
+            entityType = "DEBTOR",
+            entityId = ctx.tenantId,
+            details = """{"imported_count":${toImport.size},"skipped_count":$skippedCount}""",
+            createdAt = now
         )
 
         return ResponseEntity.ok(

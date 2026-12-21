@@ -22,8 +22,11 @@
     <string name="switch_role_title">रोल बदलें</string>
     <string name="switch_role_subtitle">अपना खाता या व्यवसाय चुनें</string>
 
-    <string name="tab_route">रूट</string>
+    <string name="tab_dashboard">डैशबोर्ड</string>
+    <string name="tab_delivery">वितरण</string>
+    <string name="tab_route">वितरण</string>
     <string name="tab_khata">खाता</string>
+    <string name="tab_products">उत्पाद</string>
     <string name="tab_collect">कलेक्ट</string>
     <string name="tab_settings">सेटिंग्स</string>
     <string name="sync_synced">सिंक हो गया</string>
@@ -31,9 +34,9 @@
     <string name="sync_pending">%1$d बाकी</string>
     <string name="sync_conflict_alert">%1$d टकराव पर ध्यान दें</string>
 
-    <string name="vendor_route_morning_title">मॉर्निंग रूट (05:30 AM)</string>
+    <string name="vendor_route_morning_title">मॉर्निंग डिलीवरी (05:30 AM)</string>
     <string name="route_stats_prefix">कुल</string>
-    <string name="vendor_route_doors_title">आज के घर</string>
+    <string name="vendor_route_doors_title">आज की डिलीवरी</string>
     <string name="btn_record">दर्ज</string>
     <string name="btn_logout">लॉग आउट</string>
 
@@ -46,8 +49,153 @@
     <string name="btn_skip_calendar">छुट्टी / Skip</string>
     <string name="btn_pay_upi">UPI पेमेंट</string>
     <string name="recorded_badge">दर्ज हो गया</string>
-    <string name="empty_route_title">रूट पर कोई ग्राहक नहीं है</string>
-    <string name="empty_route_desc">संपर्क से ग्राहक जोड़ें या सर्वर से सिंक करें।</string>
+    <string name="empty_route_title">डिलीवरी के लिए कोई ग्राहक नहीं है</string>
+    <string name="empty_route_desc">ग्राहक जोड़ें या संपर्क से इंपोर्ट करें।</string>
     <string name="doors_recorded">दर्ज: %1$d</string>
     <string name="doors_pending">बाकी: %1$d</string>
+
+    <string name="dashboard_sales_summary">बिक्री विवरण</string>
+    <string name="dashboard_today_sales">आज की बिक्री</string>
+    <string name="dashboard_weekly_sales">इस सप्ताह</string>
+    <string name="dashboard_monthly_sales">इस महीने</string>
+    <string name="dashboard_orders">ऑर्डर</string>
+    <string name="dashboard_weekly_breakdown">पिछले 7 दिनों का रुझान</string>
+
+    <string name="btn_add_product">+ नया उत्पाद</string>
+    <string name="dialog_add_product">नया उत्पाद जोड़ें</string>
+    <string name="product_name_hint">उत्पाद का नाम (उदा. भैंस का दूध)</string>
+    <string name="product_rate_hint">दर (₹)</string>
+    <string name="product_stock_hint">दैनिक स्टॉक (उदा. 50)</string>
+    <string name="product_unit_hint">इकाई (L, KG, PKT)</string>
+
+    <string name="btn_add_customer">+ नया ग्राहक</string>
+    <string name="dialog_add_customer">नया ग्राहक जोड़ें</string>
+    <string name="customer_name_hint">पूरा नाम</string>
+    <string name="customer_phone_hint">मोबाइल नंबर (10 अंक)</string>
+    <string name="customer_address_hint">पता / मकान नंबर (वैकल्पिक)</string>
+
+    <string name="household_empty_deliveries">आज कोई डिलीवरी दर्ज नहीं हुई</string>
+    <string name="household_total_volume">कुल डिलीवरी: %1$s</string>
+    <string name="household_all_confirmed">आज की सभी डिलीवरी सत्यापित हैं ✓</string>
+    <string name="dispute_dialog_title">डिलीवरी पर आपत्ति</string>
+    <string name="dispute_dialog_desc">आपत्ति का कारण चुनें</string>
+    <string name="dispute_reason_not_delivered">डिलीवरी नहीं मिली</string>
+    <string name="dispute_reason_wrong_qty">मात्रा गलत थी</string>
+    <string name="dispute_reason_quality">गुणवत्ता सही नहीं थी</string>
+    <string name="dispute_reason_other">अन्य कारण</string>
+    <string name="btn_submit_dispute">आपत्ति दर्ज करें</string>
+    <string name="btn_cancel">रद्द करें</string>
+    <string name="skip_dialog_title">छुट्टी जोड़ें (Skip)</string>
+    <string name="skip_from_date">आरंभ दिनांक (YYYY-MM-DD)</string>
+    <string name="skip_to_date">अंतिम दिनांक (YYYY-MM-DD)</string>
+    <string name="skip_note">टिप्पणी (वैकल्पिक)</string>
+    <string name="btn_save_skip">छुट्टी सुरक्षित करें</string>
+    <string name="intent_dialog_title">अतिरिक्त आर्डर (Extra)</string>
+    <string name="intent_date">डिलीवरी दिनांक (YYYY-MM-DD)</string>
+    <string name="intent_qty">मात्रा</string>
+    <string name="btn_save_intent">आर्डर दर्ज करें</string>
+    <string name="upi_info_title">UPI पेमेंट</string>
+    <string name="upi_screenshot_warning">स्क्रीनशॉट खाते में जमा नहीं होता।</string>
+    <string name="btn_ok">ठीक है</string>
+
+    <string name="collect_total_due">कुल ग्राहक बकाया</string>
+    <string name="collect_screenshot_warning">स्क्रीनशॉट खाते में जमा नहीं होता — केवल प्राप्त नकद यहाँ दर्ज करें।</string>
+    <string name="collect_record_cash">नकद दर्ज करें</string>
+    <string name="collect_amount_label">राशि रुपये में (₹)</string>
+    <string name="collect_note_label">टिप्पणी (वैकल्पिक)</string>
+    <string name="collect_submit_button">नकद जमा करें</string>
+    <string name="collect_full_due">पूरा बकाया</string>
+    <string name="collect_settled">बाकी नहीं</string>
+    <string name="collect_empty">किसी भी ग्राहक का बकाया बाकी नहीं है</string>
+
+    <string name="contacts_import_title">ग्राहक जोड़ें</string>
+    <string name="contacts_privacy_notice">साझा खाता केवल आपके द्वारा चुने गए संपर्कों को ही खाता बनाने के लिए उपयोग करता है। आपकी फोन बुक कभी भी साझा नहीं की जाती।</string>
+    <string name="contacts_search_placeholder">नाम या नंबर खोजें…</string>
+    <string name="contacts_select_all">सभी चुनें</string>
+    <string name="contacts_deselect_all">सभी हटाएं</string>
+    <string name="contacts_import_action">(%1$d) ग्राहक जोड़ें</string>
+    <string name="contacts_import_success">%1$d ग्राहक जोड़े गए (%2$d पहले से मौजूद)</string>
+    <string name="contacts_permission_denied">ग्राहकों को जोड़ने के लिए फोन बुक संपर्कों की अनुमति आवश्यक है।</string>
+    <string name="contacts_permission_cta">संपर्कों की अनुमति दें</string>
+    <string name="contacts_empty_list">कोई संपर्क नहीं मिला</string>
+    <string name="contacts_no_selection">जोड़ने के लिए कम से कम एक संपर्क चुनें</string>
+    <string name="btn_import_from_contacts">संपर्क से जोड़ें</string>
+
+    <string name="helper_management_title">सहायक और स्टाफ</string>
+    <string name="helper_invite_button">सहायक जोड़ें</string>
+    <string name="helper_dialog_title">नया सहायक जोड़ें</string>
+    <string name="helper_name_label">सहायक का नाम (वैकल्पिक)</string>
+    <string name="helper_phone_label">मोबाइल नंबर</string>
+    <string name="helper_status_active">सक्रिय</string>
+    <string name="helper_status_revoked">हटाया गया</string>
+    <string name="helper_btn_revoke">हटाएं</string>
+    <string name="helper_revoke_confirm_title">क्या आप सहायक को हटाना चाहते हैं?</string>
+    <string name="helper_revoke_confirm_desc">यह सहायक तुरंत आपके डिलीवरी और ग्राहकों के खातों तक पहुंच खो देगा।</string>
+    <string name="helper_cash_toggle_title">सहायक को नकद संग्रह की अनुमति दें</string>
+    <string name="helper_cash_toggle_desc">सक्रिय होने पर, सहायक डिलीवरी के दौरान नकद भुगतान दर्ज कर सकते हैं।</string>
+    <string name="helper_actor_badge">सहायक द्वारा</string>
+    <string name="helper_empty_list">अभी कोई सहायक नहीं जोड़ा गया है। डिलीवरी में मदद के लिए सहायक जोड़ें।</string>
+
+    <string name="dialog_add_customer_title">नया ग्राहक जोड़ें</string>
+    <string name="customer_name_label">ग्राहक का नाम</string>
+    <string name="customer_phone_label">मोबाइल नंबर</string>
+    <string name="customer_address_label">डिलीवरी का पता / फ्लैट / कमरा</string>
+    <string name="customer_rate_label">कस्टम दर (वैकल्पिक ₹)</string>
+    <string name="product_stock_label">स्टॉक</string>
+    <string name="select_product_label">उत्पाद</string>
+    <string name="btn_save_customer">ग्राहक सेव करें</string>
+    <string name="update_stock_title">स्टॉक अपडेट करें</string>
+    <string name="current_stock_label">उपलब्ध स्टॉक</string>
+    <string name="sold_today_label">आज बिका</string>
+    <string name="enter_stock_hint">उपलब्ध स्टॉक दर्ज करें</string>
+    <string name="btn_update_stock">स्टॉक सेट करें</string>
+    <string name="edit_product_title">उत्पाद बदलें</string>
+    <string name="btn_edit">बदलें</string>
+
+    <string name="tab_order">ऑर्डर</string>
+    <string name="search_customer_hint">ग्राहक का नाम, नंबर या रूट से खोजें...</string>
+    <string name="select_products_hint">उत्पाद चुनें</string>
+    <string name="order_total_label">कुल राशि</string>
+    <string name="btn_record_order">ऑर्डर दर्ज करें</string>
+    <string name="order_recorded_success">ऑर्डर सफलतापूर्वक दर्ज किया गया!</string>
+    <string name="order_select_customer_warning">कृपया पहले एक ग्राहक चुनें</string>
+    <string name="order_select_product_warning">कृपया कम से कम एक उत्पाद 0 से अधिक मात्रा के साथ चुनें</string>
+    <string name="dialog_delete_customer_title">ग्राहक हटाएं</string>
+    <string name="dialog_delete_customer_desc">क्या आप वाकई %s को हटाना चाहते हैं? यह ग्राहक आपकी सूची और रिकॉर्ड से हटा दिया जाएगा।</string>
+    <string name="btn_delete_confirm">हटाएं</string>
+    <string name="customer_deleted_success">ग्राहक सफलतापूर्वक हटा दिया गया</string>
+    <string name="order_no_customer_selected">ऑर्डर दर्ज करने के लिए ऊपर दिए गए किसी ग्राहक को चुनें</string>
+    <string name="order_items_heading">सामग्री और मात्रा</string>
+
+    <string name="filter_this_month">इस महीने</string>
+    <string name="filter_last_month">पिछले महीने</string>
+    <string name="filter_all_time">सभी समय</string>
+    <string name="customer_history_title">ग्राहक का इतिहास</string>
+    <string name="order_history">ऑर्डर</string>
+    <string name="payment_history">भुगतान</string>
+    <string name="no_history_records">इस अवधि के लिए कोई रिकॉर्ड नहीं मिला</string>
+    <string name="dialog_void_order_title">ऑर्डर रद्द करें</string>
+    <string name="dialog_void_order_desc">क्या आप वाकई इस ऑर्डर को रद्द करना चाहते हैं? सामग्री की मात्रा स्टॉक में वापस जुड़ जाएगी।</string>
+    <string name="delivery_status_delivered">वितरित</string>
+    <string name="delivery_status_pending">बाकी</string>
+    <string name="delivery_no_order">आज कोई ऑर्डर नहीं</string>
+
+    <string name="erp_export_title">ईआरपी रिपोर्ट एवं निर्यात</string>
+    <string name="erp_export_desc">एक्सेल, पीडीएफ या व्हाट्सएप प्रारूप में व्यापार रिपोर्ट बनाएं और साझा करें।</string>
+    <string name="report_type_sales">बिक्री रिपोर्ट</string>
+    <string name="report_type_stock">स्टॉक एवं इन्वेंटरी</string>
+    <string name="report_type_khata">खाता बकाया रिपोर्ट</string>
+    <string name="filter_today">आज</string>
+    <string name="filter_yesterday">कल</string>
+    <string name="filter_this_week">इस सप्ताह</string>
+    <string name="format_csv">एक्सेल / सीएसवी (.csv)</string>
+    <string name="format_pdf">पीडीएफ / प्रिंट दस्तावेज़</string>
+    <string name="format_whatsapp">व्हाट्सएप सारांश</string>
+    <string name="btn_export_share">निर्यात एवं साझा करें</string>
+    <string name="export_generating">रिपोर्ट तैयार हो रही है...</string>
+    <string name="dashboard_export_btn">रिपोर्ट निर्यात</string>
+    <string name="insights_title">व्यापारिक मुख्य बिंदु</string>
+    <string name="report_total_sales">कुल बिक्री</string>
+    <string name="report_total_valuation">कुल स्टॉक मूल्य</string>
+    <string name="report_total_outstanding">कुल बकाया राशि</string>
 </resources>

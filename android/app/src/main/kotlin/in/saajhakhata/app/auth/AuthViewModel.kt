@@ -3,8 +3,12 @@ package `in`.saajhakhata.app.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.saajhakhata.app.network.api.AuthApiService
+import `in`.saajhakhata.app.network.model.CreateTenantRequest
+import `in`.saajhakhata.app.network.model.FirebaseVerifyRequest
 import `in`.saajhakhata.app.network.model.OtpStartRequest
 import `in`.saajhakhata.app.network.model.OtpVerifyRequest
+import `in`.saajhakhata.app.network.model.RoleClaimDto
+import `in`.saajhakhata.app.network.model.TokenResponse
 import `in`.saajhakhata.app.session.SessionData
 import `in`.saajhakhata.app.session.SessionManager
 import kotlinx.coroutines.Job
@@ -24,6 +28,7 @@ data class AuthUiState(
     val currentScreen: AuthScreen = AuthScreen.PhoneInput,
     val phone: String = "",
     val otp: String = "",
+    val selectedRole: String = "VENDOR", // "VENDOR" or "CUSTOMER"
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val retryAfterSeconds: Int = 0,
@@ -110,6 +115,10 @@ class AuthViewModel(
         }
     }
 
+    fun onRoleSelected(role: String) {
+        _uiState.update { it.copy(selectedRole = role) }
+    }
+
     fun verifyOtp(onSuccess: (SessionData) -> Unit = {}) {
         val state = _uiState.value
         if (!state.isOtpValid) {
@@ -130,26 +139,7 @@ class AuthViewModel(
 
                 if (response.isSuccessful && response.body() != null) {
                     val tokenResponse = response.body()!!
-                    sessionManager.saveTokens(
-                        accessToken = tokenResponse.access_token,
-                        refreshToken = tokenResponse.refresh_token,
-                        roles = tokenResponse.roles
-                    )
-
-                    // Fetch user details from /v1/me
-                    try {
-                        val meResponse = authApiService.getMe()
-                        if (meResponse.isSuccessful && meResponse.body() != null) {
-                            val me = meResponse.body()!!
-                            sessionManager.saveUserProfile(
-                                userId = me.user_id,
-                                phone = me.phone,
-                                roles = me.roles
-                            )
-                        }
-                    } catch (ignored: Exception) {
-                        // If /me call fails momentarily, session tokens and JWT roles still allow baseline routing
-                    }
+                    processSuccessfulLogin(tokenResponse)
 
                     _uiState.update {
                         it.copy(
@@ -176,6 +166,136 @@ class AuthViewModel(
                 }
             }
         }
+    }
+
+    fun verifyFirebaseToken(idToken: String, onSuccess: (SessionData) -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            try {
+                val response = authApiService.verifyFirebaseToken(
+                    FirebaseVerifyRequest(
+                        id_token = idToken,
+                        device_id = sessionManager.getDeviceId()
+                    )
+                )
+
+                if (response.isSuccessful && response.body() != null) {
+                    val tokenResponse = response.body()!!
+                    processSuccessfulLogin(tokenResponse)
+
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isAuthenticated = true,
+                            errorMessage = null
+                        )
+                    }
+                    onSuccess(sessionManager.getSession())
+                } else {
+                    val msg = if (response.code() == 401) {
+                        "Invalid verification code. Please check and re-enter."
+                    } else {
+                        "Verification failed (${response.code()})"
+                    }
+                    _uiState.update { it.copy(isLoading = false, errorMessage = msg) }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Network error during verification"
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun processSuccessfulLogin(tokenResponse: TokenResponse) {
+        val selectedRole = _uiState.value.selectedRole
+        sessionManager.saveTokens(
+            accessToken = tokenResponse.access_token,
+            refreshToken = tokenResponse.refresh_token,
+            roles = tokenResponse.roles
+        )
+
+        var finalRoles = tokenResponse.roles
+        try {
+            val meResponse = authApiService.getMe()
+            if (meResponse.isSuccessful && meResponse.body() != null) {
+                val me = meResponse.body()!!
+                finalRoles = me.roles
+                sessionManager.saveUserProfile(
+                    userId = me.user_id,
+                    phone = me.phone,
+                    roles = me.roles
+                )
+            }
+        } catch (ignored: Exception) {
+        }
+
+        if (selectedRole == "VENDOR") {
+            val existingVendor = finalRoles.firstOrNull { it.role == "OWNER" || it.role == "HELPER" }
+            if (existingVendor != null) {
+                sessionManager.setActiveRoleAndTenant(
+                    role = existingVendor.role,
+                    tenantId = existingVendor.tenant_id,
+                    debtorId = existingVendor.debtor_id
+                )
+            } else {
+                try {
+                    val createTenantRes = authApiService.createTenant(
+                        CreateTenantRequest(name = "मेरी डेयरी (My Dairy)", vertical = "milk")
+                    )
+                    if (createTenantRes.isSuccessful && createTenantRes.body() != null) {
+                        val tenant = createTenantRes.body()!!
+                        val newAccessToken = tenant.access_token
+                        val ownerRole = RoleClaimDto(tenant_id = tenant.id, role = "OWNER")
+                        val updatedRoles = finalRoles + ownerRole
+                        sessionManager.saveTokens(
+                            accessToken = newAccessToken,
+                            refreshToken = tokenResponse.refresh_token,
+                            roles = updatedRoles
+                        )
+                        sessionManager.setActiveRoleAndTenant(
+                            role = "OWNER",
+                            tenantId = tenant.id
+                        )
+                    } else {
+                        sessionManager.setActiveRoleAndTenant("OWNER", "new-vendor")
+                    }
+                } catch (e: Exception) {
+                    sessionManager.setActiveRoleAndTenant("OWNER", "new-vendor")
+                }
+            }
+        } else {
+            val existingHousehold = finalRoles.firstOrNull { it.role == "HOUSEHOLD" }
+            if (existingHousehold != null) {
+                sessionManager.setActiveRoleAndTenant(
+                    role = "HOUSEHOLD",
+                    tenantId = existingHousehold.tenant_id,
+                    debtorId = existingHousehold.debtor_id
+                )
+            } else {
+                sessionManager.setActiveRoleAndTenant("HOUSEHOLD", "household-default")
+            }
+        }
+    }
+
+    fun onFirebaseCodeSent(retrySeconds: Int = 60) {
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isOtpSent = true,
+                currentScreen = AuthScreen.OtpVerify,
+                retryAfterSeconds = retrySeconds,
+                errorMessage = null
+            )
+        }
+        startCountdown(retrySeconds)
+    }
+
+    fun onAuthError(error: String) {
+        _uiState.update { it.copy(isLoading = false, errorMessage = error) }
     }
 
     fun resendOtp() {

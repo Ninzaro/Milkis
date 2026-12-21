@@ -40,6 +40,9 @@ data class ItemEntity(
     @ColumnInfo(name = "max_qty_milli")
     val maxQtyMilli: Long? = null,
 
+    @ColumnInfo(name = "stock_qty_milli")
+    val stockQtyMilli: Long? = null,
+
     @ColumnInfo(name = "is_active")
     val isActive: Boolean = true
 )

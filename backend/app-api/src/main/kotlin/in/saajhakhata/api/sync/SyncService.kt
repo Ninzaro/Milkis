@@ -6,14 +6,19 @@ import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.domain.money.MoneyMath
+import `in`.saajhakhata.persist.entity.IntentEntity
 import `in`.saajhakhata.persist.entity.LedgerEntryEntity
+import `in`.saajhakhata.persist.entity.PaymentEntity
+import `in`.saajhakhata.persist.entity.SkipWindowEntity
 import `in`.saajhakhata.persist.repository.DebtorItemRepository
 import `in`.saajhakhata.persist.repository.DebtorRepository
+import `in`.saajhakhata.persist.repository.IntentRepository
 import `in`.saajhakhata.persist.repository.ItemRepository
 import `in`.saajhakhata.persist.repository.LedgerEntryRepository
 import `in`.saajhakhata.persist.repository.MutationAckRepository
 import `in`.saajhakhata.api.route.RouteService
 import `in`.saajhakhata.persist.repository.PaymentRepository
+import `in`.saajhakhata.persist.repository.SkipWindowRepository
 import `in`.saajhakhata.persist.repository.SyncEventRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
 import `in`.saajhakhata.security.jwt.AuthenticatedUser
@@ -43,6 +48,10 @@ class SyncService(
     private val transactionManager: PlatformTransactionManager? = null,
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private val routeService: RouteService? = null,
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private val skipWindowRepository: SkipWindowRepository? = null,
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private val intentRepository: IntentRepository? = null,
     private val clock: Clock = Clock.systemUTC()
 ) {
 
@@ -129,6 +138,21 @@ class SyncService(
                 when (mutation.mutation_type) {
                     "ENTRY_ACTUAL" -> processEntryActual(
                         tenantId, user, userRole, mutation, nowInstant, nowIst, todayIst
+                    )
+                    "ENTRY_CONFIRM" -> processEntryConfirm(
+                        tenantId, user, userRole, mutation, nowInstant
+                    )
+                    "ENTRY_DISPUTE" -> processEntryDispute(
+                        tenantId, user, userRole, mutation, nowInstant
+                    )
+                    "SKIP_UPSERT" -> processSkipUpsert(
+                        tenantId, user, userRole, mutation, nowInstant
+                    )
+                    "INTENT_UPSERT" -> processIntentUpsert(
+                        tenantId, user, userRole, mutation, nowInstant
+                    )
+                    "PAYMENT_CASH" -> processPaymentCash(
+                        tenantId, user, userRole, mutation, nowInstant
                     )
                     else -> {
                         mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
@@ -413,6 +437,330 @@ class SyncService(
         )
     }
 
+    private fun processEntryConfirm(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, EntryConfirmPayload::class.java)
+        } catch (e: Exception) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_PAYLOAD",
+                message = "Failed to parse EntryConfirmPayload: ${e.message}"
+            )
+        }
+
+        val entry = ledgerEntryRepository.findByTenantIdAndId(tenantId, payload.entry_id)
+        if (entry == null) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "ENTRY_NOT_FOUND",
+                message = "Entry ${payload.entry_id} not found"
+            )
+        }
+
+        if (userRole == "HOUSEHOLD") {
+            val userDebtorId = user.roles.firstOrNull { it.tenant_id == tenantId.toString() }?.debtor_id
+            if (userDebtorId == null || userDebtorId != entry.debtorId.toString()) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "FORBIDDEN",
+                    message = "Cross-debtor entry confirmation forbidden"
+                )
+            }
+        }
+
+        if (entry.confirmState == "CONFIRMED" || entry.confirmState == "AUTO_CONFIRMED") {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", entry.id)
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "APPLIED",
+                server_id = entry.id,
+                confirm_state = entry.confirmState
+            )
+        }
+
+        if (entry.confirmState != "PENDING_CONFIRM") {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "CONFLICT")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "CONFLICT",
+                error_code = "INVALID_STATE",
+                message = "Entry is in state ${entry.confirmState} and cannot be confirmed"
+            )
+        }
+
+        // Quantity-bearing check (§9)
+        if (payload.qty_milli != null) {
+            val delta = kotlin.math.abs(payload.qty_milli - entry.qtyMilli)
+            if (delta > 1L) {
+                val intent = IntentEntity(
+                    id = UuidV7.newId(),
+                    tenantId = tenantId,
+                    debtorId = entry.debtorId,
+                    itemId = entry.itemId,
+                    serviceDate = entry.serviceDate.plusDays(1),
+                    qtyMilli = payload.qty_milli,
+                    source = "SYNC_CONFIRM",
+                    createdAt = nowInstant,
+                    updatedAt = nowInstant
+                )
+                intentRepository?.save(intent)
+                val rev = tenantRepository.incrementSyncRev(tenantId)
+                insertSyncEventSafe(tenantId, rev, entry.debtorId, "DEBTOR", "UPSERT_INTENT", intent.id, intent, nowInstant)
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", entry.id)
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "APPLIED",
+                    server_id = entry.id,
+                    confirm_state = entry.confirmState
+                )
+            }
+        }
+
+        val confirmed = entry.copy(
+            confirmState = "CONFIRMED",
+            confirmedVia = "TAP",
+            updatedAt = nowInstant
+        )
+        ledgerEntryRepository.save(confirmed)
+
+        val rev = tenantRepository.incrementSyncRev(tenantId)
+        insertSyncEventSafe(tenantId, rev, entry.debtorId, "DEBTOR", "CONFIRM_ENTRY", entry.id, confirmed, nowInstant)
+
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", entry.id)
+        return MutationResult(
+            client_uuid = mutation.client_uuid,
+            result = "APPLIED",
+            server_id = entry.id,
+            confirm_state = "CONFIRMED"
+        )
+    }
+
+    private fun processEntryDispute(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, EntryDisputePayload::class.java)
+        } catch (e: Exception) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_PAYLOAD",
+                message = "Failed to parse EntryDisputePayload: ${e.message}"
+            )
+        }
+
+        val entry = ledgerEntryRepository.findByTenantIdAndId(tenantId, payload.entry_id)
+        if (entry == null) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "ENTRY_NOT_FOUND",
+                message = "Entry ${payload.entry_id} not found"
+            )
+        }
+
+        if (userRole == "HOUSEHOLD") {
+            val userDebtorId = user.roles.firstOrNull { it.tenant_id == tenantId.toString() }?.debtor_id
+            if (userDebtorId == null || userDebtorId != entry.debtorId.toString()) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "FORBIDDEN",
+                    message = "Cross-debtor entry dispute forbidden"
+                )
+            }
+        }
+
+        if (entry.confirmState == "DISPUTED") {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", entry.id)
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "APPLIED",
+                server_id = entry.id,
+                confirm_state = "DISPUTED"
+            )
+        }
+
+        if (entry.confirmState !in listOf("PENDING_CONFIRM", "CONFIRMED", "AUTO_CONFIRMED")) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "CONFLICT")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "CONFLICT",
+                error_code = "INVALID_STATE",
+                message = "Entry is in state ${entry.confirmState} and cannot be disputed"
+            )
+        }
+
+        if (nowInstant.isAfter(entry.disputeUntil)) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "DISPUTE_WINDOW_EXPIRED",
+                message = "Dispute window expired on ${entry.disputeUntil}"
+            )
+        }
+
+        if (entry.disputeCount >= 1) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "ALREADY_DISPUTED",
+                message = "Entry has already been disputed once and cannot be re-disputed"
+            )
+        }
+
+        val disputed = entry.copy(
+            confirmState = "DISPUTED",
+            disputeCount = entry.disputeCount + 1,
+            updatedAt = nowInstant
+        )
+        ledgerEntryRepository.save(disputed)
+
+        val rev = tenantRepository.incrementSyncRev(tenantId)
+        insertSyncEventSafe(tenantId, rev, entry.debtorId, "DEBTOR", "DISPUTE_ENTRY", entry.id, disputed, nowInstant)
+
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", entry.id)
+        return MutationResult(
+            client_uuid = mutation.client_uuid,
+            result = "APPLIED",
+            server_id = entry.id,
+            confirm_state = "DISPUTED"
+        )
+    }
+
+    private fun processSkipUpsert(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, SkipUpsertPayload::class.java)
+        } catch (e: Exception) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_PAYLOAD",
+                message = "Failed to parse SkipUpsertPayload: ${e.message}"
+            )
+        }
+
+        if (userRole == "HOUSEHOLD") {
+            val userDebtorId = user.roles.firstOrNull { it.tenant_id == tenantId.toString() }?.debtor_id
+            if (userDebtorId == null || userDebtorId != payload.debtor_id.toString()) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "FORBIDDEN",
+                    message = "Cross-debtor skip window creation forbidden"
+                )
+            }
+        }
+
+        val skip = SkipWindowEntity(
+            id = UuidV7.newId(),
+            tenantId = tenantId,
+            debtorId = payload.debtor_id,
+            fromDate = payload.from_date,
+            toDate = payload.to_date,
+            note = payload.note,
+            createdBy = user.userId,
+            createdAt = nowInstant,
+            updatedAt = nowInstant
+        )
+        skipWindowRepository?.save(skip)
+
+        val rev = tenantRepository.incrementSyncRev(tenantId)
+        insertSyncEventSafe(tenantId, rev, payload.debtor_id, "DEBTOR", "UPSERT_SKIP", skip.id, skip, nowInstant)
+
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", skip.id)
+        return MutationResult(
+            client_uuid = mutation.client_uuid,
+            result = "APPLIED",
+            server_id = skip.id
+        )
+    }
+
+    private fun processIntentUpsert(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, IntentUpsertPayload::class.java)
+        } catch (e: Exception) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_PAYLOAD",
+                message = "Failed to parse IntentUpsertPayload: ${e.message}"
+            )
+        }
+
+        if (userRole == "HOUSEHOLD") {
+            val userDebtorId = user.roles.firstOrNull { it.tenant_id == tenantId.toString() }?.debtor_id
+            if (userDebtorId == null || userDebtorId != payload.debtor_id.toString()) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "FORBIDDEN",
+                    message = "Cross-debtor intent creation forbidden"
+                )
+            }
+        }
+
+        val intent = IntentEntity(
+            id = UuidV7.newId(),
+            tenantId = tenantId,
+            debtorId = payload.debtor_id,
+            itemId = payload.item_id,
+            serviceDate = payload.service_date,
+            qtyMilli = payload.qty_milli,
+            source = "SYNC_INTENT",
+            createdAt = nowInstant,
+            updatedAt = nowInstant
+        )
+        intentRepository?.save(intent)
+
+        val rev = tenantRepository.incrementSyncRev(tenantId)
+        insertSyncEventSafe(tenantId, rev, payload.debtor_id, "DEBTOR", "UPSERT_INTENT", intent.id, intent, nowInstant)
+
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", intent.id)
+        return MutationResult(
+            client_uuid = mutation.client_uuid,
+            result = "APPLIED",
+            server_id = intent.id
+        )
+    }
+
     fun pullEvents(
         tenantId: UUID,
         userRole: String,
@@ -611,6 +959,120 @@ class SyncService(
             }
             else -> n
         }
+    }
+
+    private fun processPaymentCash(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, PaymentCashPayload::class.java)
+        } catch (e: Exception) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_PAYLOAD",
+                message = "Failed to parse PaymentCashPayload: ${e.message}"
+            )
+        }
+
+        if (payload.amount_paise <= 0) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_AMOUNT",
+                message = "Payment amount must be strictly positive"
+            )
+        }
+
+        // Role authorization (§7, §14)
+        if (userRole != "OWNER" && userRole != "HELPER") {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "FORBIDDEN",
+                message = "Only OWNER or HELPER can record cash payments"
+            )
+        }
+
+        if (userRole == "HELPER") {
+            val tenant = tenantRepository.findById(tenantId).orElse(null)
+            if (tenant == null || !tenant.helperCanCash) {
+                mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+                return MutationResult(
+                    client_uuid = mutation.client_uuid,
+                    result = "REJECTED",
+                    error_code = "HELPER_CASH_DISABLED",
+                    message = "Helper cash recording is disabled for this tenant"
+                )
+            }
+        }
+
+        val debtor = debtorRepository.findByTenantIdAndId(tenantId, payload.debtor_id)
+        if (debtor == null) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "DEBTOR_NOT_FOUND",
+                message = "Debtor ${payload.debtor_id} not found in tenant"
+            )
+        }
+
+        val existing = paymentRepository.findByTenantIdAndClientUuid(tenantId, mutation.client_uuid)
+        if (existing != null) {
+            mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", existing.id)
+            return MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "APPLIED",
+                server_id = existing.id,
+                amount_paise = existing.amountPaise
+            )
+        }
+
+        val paymentId = UuidV7.newId()
+        val postedAt = payload.collected_at ?: nowInstant
+        val payment = PaymentEntity(
+            id = paymentId,
+            tenantId = tenantId,
+            debtorId = payload.debtor_id,
+            amountPaise = payload.amount_paise,
+            status = "POSTED",
+            method = "CASH",
+            clientUuid = mutation.client_uuid,
+            collectedByUserId = user.userId,
+            note = payload.note,
+            postedAt = postedAt,
+            createdAt = nowInstant,
+            updatedAt = nowInstant
+        )
+        paymentRepository.save(payment)
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", payment.id)
+
+        val rev = tenantRepository.incrementSyncRev(tenantId)
+        insertSyncEventSafe(
+            tenantId = tenantId,
+            rev = rev,
+            debtorId = payload.debtor_id,
+            visibility = "DEBTOR",
+            op = "PAYMENT_POSTED",
+            rowPk = payment.id,
+            payloadObj = payment,
+            createdAt = nowInstant
+        )
+
+        return MutationResult(
+            client_uuid = mutation.client_uuid,
+            result = "APPLIED",
+            server_id = payment.id,
+            amount_paise = payment.amountPaise
+        )
     }
 
     private fun computeAutoConfirmAt(serviceDate: LocalDate, now: Instant, istZone: ZoneId): Instant {

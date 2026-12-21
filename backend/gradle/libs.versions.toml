@@ -7,6 +7,8 @@ flyway = "10.20.0"
 testcontainers = "1.20.4"
 jackson = "2.18.1"
 jjwt = "0.12.6"
+firebaseAdmin = "9.4.3"
+
 
 [libraries]
 # Spring Boot Starters
@@ -24,6 +26,8 @@ jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-
 jjwt-api = { module = "io.jsonwebtoken:jjwt-api", version.ref = "jjwt" }
 jjwt-impl = { module = "io.jsonwebtoken:jjwt-impl", version.ref = "jjwt" }
 jjwt-jackson = { module = "io.jsonwebtoken:jjwt-jackson", version.ref = "jjwt" }
+firebase-admin = { module = "com.google.firebase:firebase-admin", version.ref = "firebaseAdmin" }
+
 
 # Database & Migration
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }

@@ -1,5 +1,6 @@
 package `in`.saajhakhata.app.network.api
 
+import `in`.saajhakhata.app.network.model.FirebaseVerifyRequest
 import `in`.saajhakhata.app.network.model.MeResponse
 import `in`.saajhakhata.app.network.model.OtpStartRequest
 import `in`.saajhakhata.app.network.model.OtpStartResponse
@@ -20,6 +21,9 @@ interface AuthApiService {
     @POST("v1/auth/otp/verify")
     suspend fun verifyOtp(@Body request: OtpVerifyRequest): Response<TokenResponse>
 
+    @POST("v1/auth/firebase/verify")
+    suspend fun verifyFirebaseToken(@Body request: FirebaseVerifyRequest): Response<TokenResponse>
+
     @POST("v1/auth/refresh")
     fun refreshSync(@Body request: RefreshRequest): Call<TokenResponse>
 
@@ -28,4 +32,7 @@ interface AuthApiService {
 
     @GET("v1/me")
     suspend fun getMe(): Response<MeResponse>
+
+    @POST("v1/tenants")
+    suspend fun createTenant(@Body request: `in`.saajhakhata.app.network.model.CreateTenantRequest): Response<`in`.saajhakhata.app.network.model.TenantResponse>
 }

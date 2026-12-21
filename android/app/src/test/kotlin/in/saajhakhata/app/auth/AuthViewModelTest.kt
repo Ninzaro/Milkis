@@ -180,4 +180,67 @@ class AuthViewModelTest {
         assertNotNull(viewModel.uiState.value.errorMessage)
         assertTrue(viewModel.uiState.value.errorMessage!!.contains("Invalid OTP"))
     }
+
+    @Test
+    fun `verifyFirebaseToken success saves tokens and authenticates`() = runTest(testDispatcher) {
+        val tokenResp = TokenResponse(
+            access_token = "mock-firebase-jwt",
+            refresh_token = "mock-firebase-refresh",
+            roles = listOf(RoleClaimDto(tenant_id = "tenant-fb", role = "OWNER"))
+        )
+        val meResp = MeResponse(
+            user_id = "user-fb",
+            phone = "+919876543210",
+            roles = listOf(RoleClaimDto(tenant_id = "tenant-fb", role = "OWNER"))
+        )
+
+        coEvery {
+            authApiService.verifyFirebaseToken(any())
+        } returns Response.success(tokenResp)
+
+        coEvery {
+            authApiService.getMe()
+        } returns Response.success(meResp)
+
+        var sessionCallbackCalled = false
+        viewModel.verifyFirebaseToken("firebase-id-token-test") {
+            sessionCallbackCalled = true
+        }
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isAuthenticated)
+        assertNull(state.errorMessage)
+        assertTrue(sessionCallbackCalled)
+
+        coVerify {
+            sessionManager.saveTokens(
+                accessToken = "mock-firebase-jwt",
+                refreshToken = "mock-firebase-refresh",
+                roles = tokenResp.roles
+            )
+        }
+        coVerify {
+            sessionManager.saveUserProfile(
+                userId = "user-fb",
+                phone = "+919876543210",
+                roles = meResp.roles
+            )
+        }
+    }
+
+    @Test
+    fun `verifyFirebaseToken failure displays error message`() = runTest(testDispatcher) {
+        coEvery {
+            authApiService.verifyFirebaseToken(any())
+        } returns Response.error(401, "{\"error\":\"INVALID_FIREBASE_TOKEN\"}".toResponseBody())
+
+        viewModel.verifyFirebaseToken("bad-firebase-token")
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isAuthenticated)
+        assertNotNull(viewModel.uiState.value.errorMessage)
+        assertTrue(viewModel.uiState.value.errorMessage!!.contains("Invalid verification"))
+    }
 }
+

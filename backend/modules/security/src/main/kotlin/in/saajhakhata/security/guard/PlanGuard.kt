@@ -58,7 +58,7 @@ class PlanGuard(
         val plan = planRepository.findById(subscription.planId).orElse(null)
             ?: throw SubscriptionExpiredException("PLAN_NOT_FOUND", "Plan ${subscription.planId} not found")
 
-        val currentCount = membershipRepository.countByTenantIdAndRole(tenantId, "HELPER")
+        val currentCount = membershipRepository.countByTenantIdAndRoleAndStatus(tenantId, "HELPER", "ACTIVE")
         if (currentCount >= plan.maxHelpers) {
             throw PlanLimitExceededException(
                 "PLAN_LIMIT",
@@ -85,6 +85,21 @@ class PlanGuard(
             throw SubscriptionExpiredException(
                 "SUBSCRIPTION_EXPIRED",
                 "Vendor mutations are blocked because the tenant subscription has expired"
+            )
+        }
+    }
+
+    /**
+     * Checks if tenant has active subscription to generate/view aggregate reports (§15).
+     */
+    fun checkCanAccessReports(tenantId: UUID) {
+        val subscription = subscriptionRepository.findByTenantId(tenantId)
+            ?: throw SubscriptionExpiredException("NO_SUBSCRIPTION", "Tenant has no active subscription")
+
+        if (subscription.status == "EXPIRED" || subscription.status == "CANCELLED") {
+            throw SubscriptionExpiredException(
+                "SUBSCRIPTION_EXPIRED",
+                "Monthly reports require an active subscription"
             )
         }
     }

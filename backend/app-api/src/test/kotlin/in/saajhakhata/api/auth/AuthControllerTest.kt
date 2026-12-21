@@ -156,4 +156,49 @@ class AuthControllerTest : BaseApiTest() {
         ).andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.error").value("TOKEN_REUSE_DETECTED"))
     }
+
+    @Test
+    fun `verifyFirebaseToken with valid token returns tokens and roles`() {
+        val tokens = AuthTokens(
+            accessToken = "mock-firebase-access-token",
+            refreshToken = "mock-firebase-refresh-token",
+            roles = listOf(RoleClaim(tenant_id = "tenant-1", role = "OWNER"))
+        )
+
+        given(authService.verifyFirebaseToken("valid-firebase-id-token", "device-test"))
+            .willReturn(VerifyAuthResult.Success(tokens))
+
+        val req = FirebaseVerifyRequest(
+            id_token = "valid-firebase-id-token",
+            device_id = "device-test"
+        )
+
+        mockMvc.perform(
+            post("/v1/auth/firebase/verify")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req))
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.access_token").value("mock-firebase-access-token"))
+            .andExpect(jsonPath("$.refresh_token").value("mock-firebase-refresh-token"))
+            .andExpect(jsonPath("$.roles[0].role").value("OWNER"))
+    }
+
+    @Test
+    fun `verifyFirebaseToken with invalid token returns 401 INVALID_FIREBASE_TOKEN`() {
+        given(authService.verifyFirebaseToken("invalid-token", "device-test"))
+            .willReturn(VerifyAuthResult.InvalidOtp)
+
+        val req = FirebaseVerifyRequest(
+            id_token = "invalid-token",
+            device_id = "device-test"
+        )
+
+        mockMvc.perform(
+            post("/v1/auth/firebase/verify")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req))
+        ).andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.error").value("INVALID_FIREBASE_TOKEN"))
+    }
 }
+

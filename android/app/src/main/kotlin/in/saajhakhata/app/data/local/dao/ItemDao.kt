@@ -11,7 +11,32 @@ import kotlinx.coroutines.flow.Flow
 interface ItemDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(items: List<ItemEntity>)
+    suspend fun insertRaw(item: ItemEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllRaw(items: List<ItemEntity>)
+
+    @androidx.room.Transaction
+    suspend fun upsert(item: ItemEntity) {
+        val existing = findById(item.tenantId, item.id)
+        val preservedStock = item.stockQtyMilli ?: existing?.stockQtyMilli
+        insertRaw(item.copy(stockQtyMilli = preservedStock))
+    }
+
+    @androidx.room.Transaction
+    suspend fun upsertAll(items: List<ItemEntity>) {
+        for (item in items) {
+            val existing = findById(item.tenantId, item.id)
+            val preservedStock = item.stockQtyMilli ?: existing?.stockQtyMilli
+            insertRaw(item.copy(stockQtyMilli = preservedStock))
+        }
+    }
+
+    @Query("UPDATE item SET stock_qty_milli = :stockMilli WHERE tenant_id = :tenantId AND id = :id")
+    suspend fun updateStock(tenantId: String, id: String, stockMilli: Long)
+
+    @Query("UPDATE item SET default_rate_paise = :ratePaise, name = :name WHERE tenant_id = :tenantId AND id = :id")
+    suspend fun updateDetails(tenantId: String, id: String, name: String, ratePaise: Long)
 
     @Query("SELECT * FROM item WHERE tenant_id = :tenantId AND is_active = 1 ORDER BY sku ASC")
     fun observeActiveItems(tenantId: String): Flow<List<ItemEntity>>

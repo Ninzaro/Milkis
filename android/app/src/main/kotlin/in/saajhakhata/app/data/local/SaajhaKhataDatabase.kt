@@ -7,11 +7,13 @@ import androidx.room.RoomDatabase
 import `in`.saajhakhata.app.data.local.dao.DebtorDao
 import `in`.saajhakhata.app.data.local.dao.ItemDao
 import `in`.saajhakhata.app.data.local.dao.LedgerEntryDao
+import `in`.saajhakhata.app.data.local.dao.PaymentDao
 import `in`.saajhakhata.app.data.local.dao.SyncMutationDao
 import `in`.saajhakhata.app.data.local.dao.SyncStateDao
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import `in`.saajhakhata.app.data.local.entity.ItemEntity
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
+import `in`.saajhakhata.app.data.local.entity.PaymentEntity
 import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
 import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
 
@@ -21,6 +23,7 @@ import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
         LedgerEntryEntity::class,
         ItemEntity::class,
         DebtorEntity::class,
+        PaymentEntity::class,
         SyncStateEntity::class
     ],
     version = 1,
@@ -32,6 +35,7 @@ abstract class SaajhaKhataDatabase : RoomDatabase() {
     abstract fun ledgerEntryDao(): LedgerEntryDao
     abstract fun itemDao(): ItemDao
     abstract fun debtorDao(): DebtorDao
+    abstract fun paymentDao(): PaymentDao
     abstract fun syncStateDao(): SyncStateDao
 
     companion object {

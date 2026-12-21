@@ -75,7 +75,7 @@ class RefreshTokenService(
         val expiresAt = now.plus(Duration.ofDays(REFRESH_TOKEN_TTL_DAYS))
 
         if (deviceSessionRepository != null) {
-            val entity = DeviceSessionEntity(
+            deviceSessionRepository.insert(
                 id = UuidV7.newId(),
                 userId = userId,
                 deviceId = deviceId,
@@ -86,7 +86,6 @@ class RefreshTokenService(
                 createdAt = now,
                 updatedAt = now
             )
-            deviceSessionRepository.save(entity)
         } else {
             val record = TokenFamilyRecord(
                 familyId = familyId,
@@ -126,14 +125,14 @@ class RefreshTokenService(
 
             // Mark current token as USED
             val now = Instant.now()
-            deviceSessionRepository.save(entity.copy(status = "USED", updatedAt = now))
+            deviceSessionRepository.updateStatus(entity.id, "USED", now)
 
             // Issue new rotated token in the same family
             val newRawToken = generateRandomToken()
             val newHash = hashToken(newRawToken)
             val newExpiresAt = now.plus(Duration.ofDays(REFRESH_TOKEN_TTL_DAYS))
 
-            val newEntity = DeviceSessionEntity(
+            deviceSessionRepository.insert(
                 id = UuidV7.newId(),
                 userId = entity.userId,
                 deviceId = deviceId,
@@ -144,7 +143,6 @@ class RefreshTokenService(
                 createdAt = now,
                 updatedAt = now
             )
-            deviceSessionRepository.save(newEntity)
 
             return RefreshResult.Success(newRawToken, entity.userId, deviceId)
         } else {

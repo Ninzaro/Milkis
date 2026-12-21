@@ -37,6 +37,14 @@ data class OtpVerifyRequest(
     val device_id: String
 )
 
+data class FirebaseVerifyRequest(
+    @field:NotBlank(message = "id_token is required")
+    val id_token: String,
+    @field:NotBlank(message = "device_id is required")
+    val device_id: String
+)
+
+
 data class TokenResponse(
     val access_token: String,
     val refresh_token: String,
@@ -113,6 +121,29 @@ class AuthController(
             )
             is VerifyAuthResult.ExpiredOrNotFound -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
                 ErrorResponse("OTP_EXPIRED", "Verification code has expired or was not requested")
+            )
+        }
+    }
+
+    @PostMapping("/firebase/verify")
+    fun verifyFirebaseToken(
+        @Valid @RequestBody req: FirebaseVerifyRequest
+    ): ResponseEntity<Any> {
+        return when (val result = authService.verifyFirebaseToken(req.id_token, req.device_id)) {
+            is VerifyAuthResult.Success -> ResponseEntity.ok(
+                TokenResponse(
+                    access_token = result.tokens.accessToken,
+                    refresh_token = result.tokens.refreshToken,
+                    token_type = result.tokens.tokenType,
+                    expires_in = result.tokens.expiresInSeconds,
+                    roles = result.tokens.roles
+                )
+            )
+            is VerifyAuthResult.InvalidPhone -> ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
+                ErrorResponse("INVALID_PHONE", "Invalid Indian mobile number")
+            )
+            is VerifyAuthResult.InvalidOtp, is VerifyAuthResult.ExpiredOrNotFound -> ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                ErrorResponse("INVALID_FIREBASE_TOKEN", "Firebase ID token is invalid, expired, or unverified")
             )
         }
     }

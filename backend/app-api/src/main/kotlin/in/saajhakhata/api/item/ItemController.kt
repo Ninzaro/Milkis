@@ -92,8 +92,10 @@ class ItemController(
         }
 
         val now = Instant.now()
-        val item = ItemEntity(
-            id = UuidV7.newId(),
+        val itemId = UuidV7.newId()
+        val aliasList = req.aliases.map { it.trim() }.filter { it.isNotBlank() }
+        itemRepository.insert(
+            id = itemId,
             tenantId = ctx.tenantId,
             sku = normalizedSku,
             name = req.name.trim(),
@@ -101,13 +103,28 @@ class ItemController(
             stepMilli = req.step_milli,
             maxQtyMilli = req.max_qty_milli,
             alwaysOnRoute = req.always_on_route,
-            aliases = req.aliases.map { it.trim() }.filter { it.isNotBlank() },
+            aliases = aliasList.toTypedArray(),
             qtyPrecision = req.qty_precision,
             defaultRatePaise = req.default_rate_paise,
             createdAt = now,
             updatedAt = now
         )
-        val saved = itemRepository.save(item)
+        val saved = itemRepository.findByTenantIdAndId(ctx.tenantId, itemId)
+            ?: ItemEntity(
+                id = itemId,
+                tenantId = ctx.tenantId,
+                sku = normalizedSku,
+                name = req.name.trim(),
+                unitCode = req.unit_code.trim(),
+                stepMilli = req.step_milli,
+                maxQtyMilli = req.max_qty_milli,
+                alwaysOnRoute = req.always_on_route,
+                aliases = aliasList,
+                qtyPrecision = req.qty_precision,
+                defaultRatePaise = req.default_rate_paise,
+                createdAt = now,
+                updatedAt = now
+            )
         return ResponseEntity.status(HttpStatus.CREATED).body(saved.toResponse())
     }
 

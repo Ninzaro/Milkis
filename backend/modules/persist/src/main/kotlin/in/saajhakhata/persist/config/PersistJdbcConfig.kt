@@ -7,6 +7,9 @@ import org.springframework.core.convert.converter.Converter
 import org.springframework.data.convert.ReadingConverter
 import org.springframework.data.convert.WritingConverter
 import org.springframework.data.jdbc.repository.config.AbstractJdbcConfiguration
+import org.springframework.data.jdbc.repository.config.EnableJdbcRepositories
+import org.springframework.data.relational.core.dialect.Dialect
+import org.springframework.data.relational.core.dialect.PostgresDialect
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations
 
 @ReadingConverter
@@ -29,10 +32,13 @@ object ListToPgArrayConverter : Converter<List<String>, kotlin.Array<String>> {
 }
 
 @Configuration
-@ConditionalOnBean(NamedParameterJdbcOperations::class)
+@EnableJdbcRepositories(basePackages = ["in.saajhakhata.persist.repository"])
 class PersistJdbcConfig : AbstractJdbcConfiguration() {
+    override fun jdbcDialect(operations: NamedParameterJdbcOperations): Dialect = PostgresDialect.INSTANCE
+
     override fun userConverters(): List<Any> = listOf(
         PgArrayToListConverter,
         ListToPgArrayConverter
     )
 }
+

@@ -547,4 +547,188 @@ class SyncPushPullIntegrationTest : BaseApiTest() {
             .andExpect(jsonPath("$.items[0].sku").value("MILK_FC"))
             .andExpect(jsonPath("$.items[0].default_rate_paise").value(6000))
     }
+
+    @Test
+    fun `push ENTRY_CONFIRM by household confirms pending entry and logs sync event`() {
+        val entryId = UuidV7.newId()
+        val clientUuid = UuidV7.newId()
+
+        val pendingEntry = LedgerEntryEntity(
+            id = entryId,
+            tenantId = tenantId,
+            debtorId = debtorId,
+            itemId = itemId,
+            serviceDate = todayIst,
+            qtyMilli = 1500,
+            ratePaise = 6000,
+            amountPaise = 9000,
+            confirmState = "PENDING_CONFIRM",
+            autoConfirmAt = Instant.now().plusSeconds(86400),
+            disputeUntil = Instant.now().plusSeconds(7 * 86400),
+            recorderUserId = helperUserId,
+            recorderRole = "HELPER",
+            clientUuid = UuidV7.newId(),
+            createdAt = Instant.now(),
+            updatedAt = Instant.now()
+        )
+        `when`(ledgerEntryRepository.findByTenantIdAndId(tenantId, entryId)).thenReturn(pendingEntry)
+        `when`(ledgerEntryRepository.save(any(LedgerEntryEntity::class.java))).thenAnswer { it.getArgument(0) }
+
+        `when`(mutationAckRepository.upsertAckOnConflict(anyUuid(), eqUuid(clientUuid), anyString(), anyDateOrNull(), anyString(), anyString(), anyUuidOrNull(), anyInstant()))
+            .thenAnswer { invocation ->
+                MutationAckEntity(
+                    tenantId = tenantId,
+                    clientUuid = clientUuid,
+                    mutationType = "ENTRY_CONFIRM",
+                    serviceDate = null,
+                    payloadHash = invocation.getArgument(4),
+                    result = "PENDING",
+                    serverId = null,
+                    createdAt = Instant.now()
+                )
+            }
+
+        val requestBody = mapOf(
+            "mutations" to listOf(
+                mapOf(
+                    "client_uuid" to clientUuid.toString(),
+                    "mutation_type" to "ENTRY_CONFIRM",
+                    "payload" to mapOf("entry_id" to entryId.toString())
+                )
+            )
+        )
+
+        mockMvc.perform(
+            post("/v1/sync/push")
+                .header("Authorization", "Bearer $householdToken")
+                .header("X-Tenant-Id", tenantId.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(requestBody))
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.results[0].result").value("APPLIED"))
+            .andExpect(jsonPath("$.results[0].server_id").value(entryId.toString()))
+            .andExpect(jsonPath("$.results[0].confirm_state").value("CONFIRMED"))
+    }
+
+    @Test
+    fun `push ENTRY_DISPUTE by household disputes entry and logs sync event`() {
+        val entryId = UuidV7.newId()
+        val clientUuid = UuidV7.newId()
+
+        val pendingEntry = LedgerEntryEntity(
+            id = entryId,
+            tenantId = tenantId,
+            debtorId = debtorId,
+            itemId = itemId,
+            serviceDate = todayIst,
+            qtyMilli = 1500,
+            ratePaise = 6000,
+            amountPaise = 9000,
+            confirmState = "PENDING_CONFIRM",
+            autoConfirmAt = Instant.now().plusSeconds(86400),
+            disputeUntil = Instant.now().plusSeconds(7 * 86400),
+            recorderUserId = helperUserId,
+            recorderRole = "HELPER",
+            clientUuid = UuidV7.newId(),
+            createdAt = Instant.now(),
+            updatedAt = Instant.now()
+        )
+        `when`(ledgerEntryRepository.findByTenantIdAndId(tenantId, entryId)).thenReturn(pendingEntry)
+        `when`(ledgerEntryRepository.save(any(LedgerEntryEntity::class.java))).thenAnswer { it.getArgument(0) }
+
+        `when`(mutationAckRepository.upsertAckOnConflict(anyUuid(), eqUuid(clientUuid), anyString(), anyDateOrNull(), anyString(), anyString(), anyUuidOrNull(), anyInstant()))
+            .thenAnswer { invocation ->
+                MutationAckEntity(
+                    tenantId = tenantId,
+                    clientUuid = clientUuid,
+                    mutationType = "ENTRY_DISPUTE",
+                    serviceDate = null,
+                    payloadHash = invocation.getArgument(4),
+                    result = "PENDING",
+                    serverId = null,
+                    createdAt = Instant.now()
+                )
+            }
+
+        val requestBody = mapOf(
+            "mutations" to listOf(
+                mapOf(
+                    "client_uuid" to clientUuid.toString(),
+                    "mutation_type" to "ENTRY_DISPUTE",
+                    "payload" to mapOf("entry_id" to entryId.toString(), "reason" to "Quantity incorrect")
+                )
+            )
+        )
+
+        mockMvc.perform(
+            post("/v1/sync/push")
+                .header("Authorization", "Bearer $householdToken")
+                .header("X-Tenant-Id", tenantId.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(requestBody))
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.results[0].result").value("APPLIED"))
+            .andExpect(jsonPath("$.results[0].server_id").value(entryId.toString()))
+            .andExpect(jsonPath("$.results[0].confirm_state").value("DISPUTED"))
+    }
+
+    @Test
+    fun `push ENTRY_CONFIRM for cross-debtor entry is rejected with FORBIDDEN`() {
+        val entryId = UuidV7.newId()
+        val clientUuid = UuidV7.newId()
+
+        val otherDebtorEntry = LedgerEntryEntity(
+            id = entryId,
+            tenantId = tenantId,
+            debtorId = foreignDebtorId, // Different from household's debtorId
+            itemId = itemId,
+            serviceDate = todayIst,
+            qtyMilli = 1500,
+            ratePaise = 6000,
+            amountPaise = 9000,
+            confirmState = "PENDING_CONFIRM",
+            autoConfirmAt = Instant.now().plusSeconds(86400),
+            disputeUntil = Instant.now().plusSeconds(7 * 86400),
+            recorderUserId = helperUserId,
+            recorderRole = "HELPER",
+            clientUuid = UuidV7.newId(),
+            createdAt = Instant.now(),
+            updatedAt = Instant.now()
+        )
+        `when`(ledgerEntryRepository.findByTenantIdAndId(tenantId, entryId)).thenReturn(otherDebtorEntry)
+
+        `when`(mutationAckRepository.upsertAckOnConflict(anyUuid(), eqUuid(clientUuid), anyString(), anyDateOrNull(), anyString(), anyString(), anyUuidOrNull(), anyInstant()))
+            .thenAnswer { invocation ->
+                MutationAckEntity(
+                    tenantId = tenantId,
+                    clientUuid = clientUuid,
+                    mutationType = "ENTRY_CONFIRM",
+                    serviceDate = null,
+                    payloadHash = invocation.getArgument(4),
+                    result = "PENDING",
+                    serverId = null,
+                    createdAt = Instant.now()
+                )
+            }
+
+        val requestBody = mapOf(
+            "mutations" to listOf(
+                mapOf(
+                    "client_uuid" to clientUuid.toString(),
+                    "mutation_type" to "ENTRY_CONFIRM",
+                    "payload" to mapOf("entry_id" to entryId.toString())
+                )
+            )
+        )
+
+        mockMvc.perform(
+            post("/v1/sync/push")
+                .header("Authorization", "Bearer $householdToken")
+                .header("X-Tenant-Id", tenantId.toString())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(requestBody))
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.results[0].result").value("REJECTED"))
+            .andExpect(jsonPath("$.results[0].error_code").value("FORBIDDEN"))
+    }
 }

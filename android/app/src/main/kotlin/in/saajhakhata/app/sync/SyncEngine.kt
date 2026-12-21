@@ -5,6 +5,7 @@ import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import `in`.saajhakhata.app.data.local.entity.ItemEntity
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
+import `in`.saajhakhata.app.data.local.entity.PaymentEntity
 import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
 import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
 import `in`.saajhakhata.app.network.ApiClient
@@ -17,6 +18,7 @@ import `in`.saajhakhata.app.util.MoneyMath
 import `in`.saajhakhata.app.util.UuidV7
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -35,6 +37,7 @@ class SyncEngine(
     private val ledgerEntryDao = database.ledgerEntryDao()
     private val itemDao = database.itemDao()
     private val debtorDao = database.debtorDao()
+    private val paymentDao = database.paymentDao()
     private val syncStateDao = database.syncStateDao()
 
     /**
@@ -116,6 +119,230 @@ class SyncEngine(
     }
 
     /**
+     * Confirms one or more delivery entries optimistically (§8, §11).
+     * Updates Room state to CONFIRMED and enqueues ENTRY_CONFIRM mutations.
+     */
+    suspend fun confirmEntriesOptimistic(
+        tenantId: String,
+        debtorId: String,
+        entryIds: List<String>
+    ): List<String> {
+        val now = System.currentTimeMillis()
+        val clientUuids = mutableListOf<String>()
+
+        ledgerEntryDao.markConfirmed(entryIds, now)
+
+        for (entryId in entryIds) {
+            val clientUuid = UuidV7.newString()
+            clientUuids.add(clientUuid)
+
+            val payload = buildJsonObject {
+                put("entry_id", entryId)
+                put("debtor_id", debtorId)
+                put("occurred_at", formatIsoUtc(now))
+            }
+            val payloadJson = payload.toString()
+            val payloadHash = HashUtils.sha256Hex(payloadJson)
+
+            val mutation = SyncMutationEntity(
+                clientUuid = clientUuid,
+                tenantId = tenantId,
+                mutationType = SyncMutationEntity.TYPE_ENTRY_CONFIRM,
+                serviceDate = null,
+                payloadJson = payloadJson,
+                payloadHash = payloadHash,
+                baseRowVersion = null,
+                clientTs = now,
+                status = SyncMutationEntity.STATUS_PENDING,
+                createdAt = now,
+                updatedAt = now
+            )
+            mutationDao.insert(mutation)
+        }
+
+        return clientUuids
+    }
+
+    /**
+     * Disputes a delivery entry optimistically (§8, §11).
+     * Updates Room state to DISPUTED and enqueues ENTRY_DISPUTE mutation.
+     */
+    suspend fun disputeEntryOptimistic(
+        tenantId: String,
+        debtorId: String,
+        entryId: String,
+        reason: String? = null
+    ): String {
+        val now = System.currentTimeMillis()
+        val clientUuid = UuidV7.newString()
+
+        ledgerEntryDao.markDisputed(entryId, now)
+
+        val payload = buildJsonObject {
+            put("entry_id", entryId)
+            put("debtor_id", debtorId)
+            put("reason", reason ?: "")
+            put("occurred_at", formatIsoUtc(now))
+        }
+        val payloadJson = payload.toString()
+        val payloadHash = HashUtils.sha256Hex(payloadJson)
+
+        val mutation = SyncMutationEntity(
+            clientUuid = clientUuid,
+            tenantId = tenantId,
+            mutationType = SyncMutationEntity.TYPE_ENTRY_DISPUTE,
+            serviceDate = null,
+            payloadJson = payloadJson,
+            payloadHash = payloadHash,
+            baseRowVersion = null,
+            clientTs = now,
+            status = SyncMutationEntity.STATUS_PENDING,
+            createdAt = now,
+            updatedAt = now
+        )
+        mutationDao.insert(mutation)
+
+        return clientUuid
+    }
+
+    /**
+     * Records a vacation skip window optimistically (§10, §11).
+     */
+    suspend fun recordSkipOptimistic(
+        tenantId: String,
+        debtorId: String,
+        fromDate: String,
+        toDate: String,
+        note: String? = null
+    ): String {
+        val now = System.currentTimeMillis()
+        val clientUuid = UuidV7.newString()
+
+        val payload = buildJsonObject {
+            put("debtor_id", debtorId)
+            put("from_date", fromDate)
+            put("to_date", toDate)
+            put("note", note ?: "")
+            put("occurred_at", formatIsoUtc(now))
+        }
+        val payloadJson = payload.toString()
+        val payloadHash = HashUtils.sha256Hex(payloadJson)
+
+        val mutation = SyncMutationEntity(
+            clientUuid = clientUuid,
+            tenantId = tenantId,
+            mutationType = SyncMutationEntity.TYPE_SKIP_UPSERT,
+            serviceDate = fromDate,
+            payloadJson = payloadJson,
+            payloadHash = payloadHash,
+            baseRowVersion = null,
+            clientTs = now,
+            status = SyncMutationEntity.STATUS_PENDING,
+            createdAt = now,
+            updatedAt = now
+        )
+        mutationDao.insert(mutation)
+
+        return clientUuid
+    }
+
+    /**
+     * Records a pre-order delivery intent optimistically (§9, §11).
+     */
+    suspend fun recordIntentOptimistic(
+        tenantId: String,
+        debtorId: String,
+        itemId: String,
+        serviceDate: String,
+        qtyMilli: Long
+    ): String {
+        val now = System.currentTimeMillis()
+        val clientUuid = UuidV7.newString()
+
+        val payload = buildJsonObject {
+            put("debtor_id", debtorId)
+            put("item_id", itemId)
+            put("service_date", serviceDate)
+            put("qty_milli", qtyMilli)
+            put("occurred_at", formatIsoUtc(now))
+        }
+        val payloadJson = payload.toString()
+        val payloadHash = HashUtils.sha256Hex(payloadJson)
+
+        val mutation = SyncMutationEntity(
+            clientUuid = clientUuid,
+            tenantId = tenantId,
+            mutationType = SyncMutationEntity.TYPE_INTENT_UPSERT,
+            serviceDate = serviceDate,
+            payloadJson = payloadJson,
+            payloadHash = payloadHash,
+            baseRowVersion = null,
+            clientTs = now,
+            status = SyncMutationEntity.STATUS_PENDING,
+            createdAt = now,
+            updatedAt = now
+        )
+        mutationDao.insert(mutation)
+
+        return clientUuid
+    }
+
+    /**
+     * Records a cash payment optimistically (§14).
+     */
+    suspend fun recordCashPaymentOptimistic(
+        tenantId: String,
+        debtorId: String,
+        amountPaise: Long,
+        note: String? = null
+    ): String {
+        val clientUuid = UuidV7.newString()
+        val now = System.currentTimeMillis()
+
+        val optimisticPayment = PaymentEntity(
+            id = clientUuid,
+            tenantId = tenantId,
+            debtorId = debtorId,
+            amountPaise = amountPaise,
+            status = PaymentEntity.STATUS_POSTED,
+            method = PaymentEntity.METHOD_CASH,
+            note = note,
+            clientUuid = clientUuid,
+            syncStatus = PaymentEntity.SYNC_STATUS_PENDING,
+            postedAt = now,
+            createdAt = now,
+            updatedAt = now
+        )
+        paymentDao.upsert(optimisticPayment)
+
+        val payload = buildJsonObject {
+            put("debtor_id", debtorId)
+            put("amount_paise", amountPaise)
+            note?.let { put("note", it) }
+        }
+        val payloadJson = payload.toString()
+        val payloadHash = HashUtils.sha256Hex(payloadJson)
+
+        val mutation = SyncMutationEntity(
+            clientUuid = clientUuid,
+            tenantId = tenantId,
+            mutationType = SyncMutationEntity.TYPE_PAYMENT_CASH,
+            serviceDate = null,
+            payloadJson = payloadJson,
+            payloadHash = payloadHash,
+            baseRowVersion = null,
+            clientTs = now,
+            status = SyncMutationEntity.STATUS_PENDING,
+            createdAt = now,
+            updatedAt = now
+        )
+        mutationDao.insert(mutation)
+
+        return clientUuid
+    }
+
+
+    /**
      * Pushes pending mutations to POST /v1/sync/push and reconciles results.
      */
     suspend fun performPush(tenantId: String): Result<Int> {
@@ -148,6 +375,9 @@ class SyncEngine(
                     "APPLIED", "DUPLICATE" -> {
                         mutationDao.markApplied(res.client_uuid, res.server_id, now)
                         if (res.server_id != null) {
+                            if (res.confirm_state != null) {
+                                ledgerEntryDao.updateConfirmState(res.server_id, res.confirm_state, now)
+                            }
                             val existing = ledgerEntryDao.findByClientUuid(res.client_uuid)
                             val finalAmount = res.amount_paise ?: existing?.amountPaise ?: 0L
                             val finalRate = res.rate_paise ?: existing?.ratePaise ?: 0L
@@ -160,6 +390,7 @@ class SyncEngine(
                                 newRowVersion = finalVersion,
                                 updatedAt = now
                             )
+                            paymentDao.updateSyncSuccess(res.client_uuid, res.server_id, now)
                         }
                     }
                     "CONFLICT" -> {
@@ -181,6 +412,7 @@ class SyncEngine(
                             updatedAt = now
                         )
                         ledgerEntryDao.updateSyncRejected(res.client_uuid, now)
+                        paymentDao.updateSyncRejected(res.client_uuid, now)
                     }
                 }
             }
@@ -248,9 +480,43 @@ class SyncEngine(
                         val entryId = event.row_pk ?: continue
                         ledgerEntryDao.updateConfirmState(entryId, LedgerEntryEntity.STATE_CONFIRMED, now)
                     }
+                    "AUTO_CONFIRM_ENTRY" -> {
+                        val entryId = event.row_pk ?: continue
+                        ledgerEntryDao.updateConfirmState(entryId, LedgerEntryEntity.STATE_AUTO_CONFIRMED, now)
+                    }
                     "DISPUTE_ENTRY" -> {
                         val entryId = event.row_pk ?: continue
                         ledgerEntryDao.updateConfirmState(entryId, LedgerEntryEntity.STATE_DISPUTED, now)
+                    }
+                    "LOCK_ENTRY" -> {
+                        val entryId = event.row_pk ?: continue
+                        ledgerEntryDao.updateConfirmState(entryId, LedgerEntryEntity.STATE_LOCKED, now)
+                    }
+                    "PAYMENT_POSTED" -> {
+                        val payloadObj = event.payload.jsonObject
+                        val paymentId = payloadObj["id"]?.jsonPrimitive?.content ?: event.row_pk ?: continue
+                        val debtorId = payloadObj["debtor_id"]?.jsonPrimitive?.content ?: ""
+                        val amountPaise = payloadObj["amount_paise"]?.jsonPrimitive?.longOrNull ?: 0L
+                        val status = payloadObj["status"]?.jsonPrimitive?.content ?: PaymentEntity.STATUS_POSTED
+                        val method = payloadObj["method"]?.jsonPrimitive?.content ?: PaymentEntity.METHOD_CASH
+                        val note = payloadObj["note"]?.jsonPrimitive?.contentOrNull
+                        val clientUuid = payloadObj["client_uuid"]?.jsonPrimitive?.contentOrNull
+
+                        val remotePayment = PaymentEntity(
+                            id = paymentId,
+                            tenantId = tenantId,
+                            debtorId = debtorId,
+                            amountPaise = amountPaise,
+                            status = status,
+                            method = method,
+                            note = note,
+                            clientUuid = clientUuid,
+                            syncStatus = PaymentEntity.SYNC_STATUS_SYNCED,
+                            postedAt = now,
+                            createdAt = now,
+                            updatedAt = now
+                        )
+                        paymentDao.upsert(remotePayment)
                     }
                 }
             }

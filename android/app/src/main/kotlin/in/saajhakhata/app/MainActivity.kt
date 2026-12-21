@@ -1,9 +1,13 @@
 package `in`.saajhakhata.app
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
@@ -18,8 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import `in`.saajhakhata.app.auth.AuthScreen
 import `in`.saajhakhata.app.auth.AuthViewModel
+import `in`.saajhakhata.app.auth.FirebaseAuthHelper
 import `in`.saajhakhata.app.auth.ui.OtpVerifyScreen
 import `in`.saajhakhata.app.auth.ui.PhoneInputScreen
+import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
+import `in`.saajhakhata.app.demo.DemoDataSeeder
 import `in`.saajhakhata.app.household.HouseholdShell
 import `in`.saajhakhata.app.network.ApiClient
 import `in`.saajhakhata.app.role.RoleSwitcherBottomSheet
@@ -29,6 +36,7 @@ import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.vendor.VendorShell
 import `in`.saajhakhata.core.design.theme.SaajhaKhataTheme
 import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalContext
 
 class MainActivity : ComponentActivity() {
 
@@ -71,22 +79,101 @@ fun SaajhaKhataApp(
     val scope = rememberCoroutineScope()
     var showRoleSwitcher by remember { mutableStateOf(false) }
 
+    val googleSignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        FirebaseAuthHelper.handleGoogleSignInResult(
+            data = result.data,
+            onSuccess = { idToken, _ ->
+                authViewModel.verifyFirebaseToken(idToken)
+            },
+            onError = { error ->
+                authViewModel.onAuthError(error)
+            }
+        )
+    }
+
     if (!sessionData.isLoggedIn) {
         when (authUiState.currentScreen) {
             AuthScreen.PhoneInput -> {
+                val context = LocalContext.current
+                val activity = context as? Activity
                 PhoneInputScreen(
                     uiState = authUiState,
                     onPhoneChanged = authViewModel::onPhoneChanged,
-                    onSubmit = { authViewModel.sendOtp() },
+                    onRoleSelected = authViewModel::onRoleSelected,
+                    onSubmit = {
+                        if (activity != null) {
+                            FirebaseAuthHelper.sendVerificationCode(
+                                activity = activity,
+                                e164Phone = authUiState.e164Phone,
+                                onCodeSent = { _ ->
+                                    authViewModel.onFirebaseCodeSent(60)
+                                },
+                                onVerificationCompleted = { idToken ->
+                                    authViewModel.verifyFirebaseToken(idToken)
+                                },
+                                onVerificationFailed = { _ ->
+                                    // Gracefully fallback to direct backend OTP
+                                    authViewModel.sendOtp()
+                                }
+                            )
+                        } else {
+                            authViewModel.sendOtp()
+                        }
+                    },
+                    onGoogleSignIn = {
+                        if (activity != null) {
+                            val client = FirebaseAuthHelper.getGoogleSignInClient(activity)
+                            googleSignInLauncher.launch(client.signInIntent)
+                        }
+                    },
+                    onDemoLogin = { asVendor ->
+                        scope.launch {
+                            val db = SaajhaKhataDatabase.getInstance(context)
+                            DemoDataSeeder.seedAndLoginAsDemo(db, sessionManager, asVendor)
+                        }
+                    },
                     modifier = modifier
                 )
             }
             AuthScreen.OtpVerify -> {
+                val context = LocalContext.current
+                val activity = context as? Activity
                 OtpVerifyScreen(
                     uiState = authUiState,
                     onOtpChanged = authViewModel::onOtpChanged,
-                    onSubmit = { authViewModel.verifyOtp() },
-                    onResend = { authViewModel.resendOtp() },
+                    onSubmit = {
+                        FirebaseAuthHelper.verifyCode(
+                            code = authUiState.otp,
+                            onSuccess = { idToken ->
+                                authViewModel.verifyFirebaseToken(idToken)
+                            },
+                            onError = { _ ->
+                                // Fallback to direct backend verification
+                                authViewModel.verifyOtp()
+                            }
+                        )
+                    },
+                    onResend = {
+                        if (activity != null) {
+                            FirebaseAuthHelper.sendVerificationCode(
+                                activity = activity,
+                                e164Phone = authUiState.e164Phone,
+                                onCodeSent = { _ ->
+                                    authViewModel.onFirebaseCodeSent(60)
+                                },
+                                onVerificationCompleted = { idToken ->
+                                    authViewModel.verifyFirebaseToken(idToken)
+                                },
+                                onVerificationFailed = { error ->
+                                    authViewModel.onAuthError(error)
+                                }
+                            )
+                        } else {
+                            authViewModel.resendOtp()
+                        }
+                    },
                     onBack = { authViewModel.backToPhoneInput() },
                     modifier = modifier
                 )
@@ -101,6 +188,7 @@ fun SaajhaKhataApp(
                 onOpenRoleSwitcher = { showRoleSwitcher = true },
                 onLogout = {
                     scope.launch {
+                        authViewModel.backToPhoneInput()
                         sessionManager.clearSession()
                     }
                 },
@@ -112,6 +200,7 @@ fun SaajhaKhataApp(
                 onOpenRoleSwitcher = { showRoleSwitcher = true },
                 onLogout = {
                     scope.launch {
+                        authViewModel.backToPhoneInput()
                         sessionManager.clearSession()
                     }
                 },

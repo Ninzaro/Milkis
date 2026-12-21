@@ -17,6 +17,7 @@ dependencies {
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.data.redis)
     implementation(libs.jackson.module.kotlin)
+    api(libs.firebase.admin)
 
     implementation(libs.jjwt.api)
     runtimeOnly(libs.jjwt.impl)

@@ -24,6 +24,13 @@ data class OtpVerifyRequest(
 )
 
 @Serializable
+data class FirebaseVerifyRequest(
+    val id_token: String,
+    val device_id: String
+)
+
+
+@Serializable
 data class RoleClaimDto(
     val tenant_id: String,
     val role: String,
@@ -56,4 +63,19 @@ data class MeResponse(
 data class ErrorResponse(
     val error: String,
     val message: String
+)
+
+@Serializable
+data class CreateTenantRequest(
+    val name: String,
+    val vertical: String = "milk"
+)
+
+@Serializable
+data class TenantResponse(
+    val id: String,
+    val name: String,
+    val vertical: String,
+    val role: String,
+    val access_token: String
 )

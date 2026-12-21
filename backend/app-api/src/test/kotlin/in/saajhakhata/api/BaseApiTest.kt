@@ -12,11 +12,36 @@ import `in`.saajhakhata.persist.repository.SubscriptionRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcOperations
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations
+import org.mockito.Mockito
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 
-@SpringBootTest
+@SpringBootTest(
+    properties = [
+        "spring.autoconfigure.exclude=" +
+            "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration," +
+            "org.springframework.boot.autoconfigure.data.jdbc.JdbcRepositoriesAutoConfiguration," +
+            "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration"
+    ]
+)
 @AutoConfigureMockMvc
+@Import(BaseApiTest.TestJdbcConfig::class)
 abstract class BaseApiTest {
+
+    @TestConfiguration
+    class TestJdbcConfig {
+        @Bean
+        fun namedParameterJdbcOperations(): NamedParameterJdbcOperations {
+            val jdbcOps = Mockito.mock(JdbcOperations::class.java)
+            val namedOps = Mockito.mock(NamedParameterJdbcOperations::class.java)
+            Mockito.`when`(namedOps.jdbcOperations).thenReturn(jdbcOps)
+            return namedOps
+        }
+    }
 
     @MockitoBean
     protected lateinit var debtorRepository: DebtorRepository
@@ -62,4 +87,10 @@ abstract class BaseApiTest {
 
     @MockitoBean
     protected lateinit var skipWindowRepository: `in`.saajhakhata.persist.repository.SkipWindowRepository
+
+    @MockitoBean
+    protected lateinit var userDeviceTokenRepository: `in`.saajhakhata.persist.repository.UserDeviceTokenRepository
+
+    @MockitoBean
+    protected lateinit var gatewayEventRepository: `in`.saajhakhata.persist.repository.GatewayEventRepository
 }

@@ -52,4 +52,15 @@ class FlywayMigrationValidationTest {
         assertThat(sql).contains("refresh_token_hash  TEXT NOT NULL UNIQUE")
         assertThat(sql).contains("CHECK (status IN ('ACTIVE', 'USED', 'REVOKED'))")
     }
+
+    @Test
+    fun `migration V002__user_device_token sql exists and satisfies token routing invariants`() {
+        val resource = ClassPathResource("db/migration/V002__user_device_token.sql")
+        assertThat(resource.exists()).isTrue()
+
+        val sql = resource.inputStream.bufferedReader().use { it.readText() }
+        assertThat(sql).contains("CREATE TABLE user_device_token (")
+        assertThat(sql).contains("user_id     UUID NOT NULL REFERENCES app_user(id) ON DELETE CASCADE")
+        assertThat(sql).contains("CONSTRAINT uq_user_device UNIQUE (user_id, device_id)")
+    }
 }

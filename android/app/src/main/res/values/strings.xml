@@ -22,8 +22,11 @@
     <string name="switch_role_title">Switch Role</string>
     <string name="switch_role_subtitle">Select your account or business profile</string>
 
-    <string name="tab_route">Route</string>
+    <string name="tab_dashboard">Dashboard</string>
+    <string name="tab_delivery">Delivery</string>
+    <string name="tab_route">Delivery</string>
     <string name="tab_khata">Khata</string>
+    <string name="tab_products">Products</string>
     <string name="tab_collect">Collect</string>
     <string name="tab_settings">Settings</string>
     <string name="sync_synced">Synced</string>
@@ -31,9 +34,9 @@
     <string name="sync_pending">%1$d pending</string>
     <string name="sync_conflict_alert">%1$d conflict needs review</string>
 
-    <string name="vendor_route_morning_title">Morning Route (05:30 AM)</string>
+    <string name="vendor_route_morning_title">Morning Delivery (05:30 AM)</string>
     <string name="route_stats_prefix">Total</string>
-    <string name="vendor_route_doors_title">Today\'s Doors</string>
+    <string name="vendor_route_doors_title">Today\'s Deliveries</string>
     <string name="btn_record">Record</string>
     <string name="btn_logout">Log Out</string>
 
@@ -46,8 +49,153 @@
     <string name="btn_skip_calendar">Skip / Vacation</string>
     <string name="btn_pay_upi">Pay via UPI</string>
     <string name="recorded_badge">Recorded</string>
-    <string name="empty_route_title">No customers on route</string>
-    <string name="empty_route_desc">Add customers from contacts or pull latest sync.</string>
+    <string name="empty_route_title">No customers scheduled for delivery</string>
+    <string name="empty_route_desc">Add customers or import contacts to begin delivery.</string>
     <string name="doors_recorded">Recorded: %1$d</string>
     <string name="doors_pending">Pending: %1$d</string>
+
+    <string name="dashboard_sales_summary">Sales Summary</string>
+    <string name="dashboard_today_sales">Today\'s Sales</string>
+    <string name="dashboard_weekly_sales">This Week</string>
+    <string name="dashboard_monthly_sales">This Month</string>
+    <string name="dashboard_orders">Orders</string>
+    <string name="dashboard_weekly_breakdown">7-Day Sales Trend</string>
+
+    <string name="btn_add_product">+ Add Product</string>
+    <string name="dialog_add_product">Add New Product</string>
+    <string name="product_name_hint">Product Name (e.g. Buffalo Milk)</string>
+    <string name="product_rate_hint">Rate (₹)</string>
+    <string name="product_stock_hint">Daily Stock (e.g. 50)</string>
+    <string name="product_unit_hint">Unit (L, KG, PKT)</string>
+
+    <string name="btn_add_customer">+ Add Customer</string>
+    <string name="dialog_add_customer">Add New Customer</string>
+    <string name="customer_name_hint">Full Name</string>
+    <string name="customer_phone_hint">Mobile Number (10 digits)</string>
+    <string name="customer_address_hint">Address / Door No (Optional)</string>
+
+    <string name="household_empty_deliveries">No deliveries recorded today</string>
+    <string name="household_total_volume">Total Delivered: %1$s</string>
+    <string name="household_all_confirmed">All deliveries confirmed ✓</string>
+    <string name="dispute_dialog_title">Dispute Delivery</string>
+    <string name="dispute_dialog_desc">Select reason for dispute</string>
+    <string name="dispute_reason_not_delivered">Not delivered</string>
+    <string name="dispute_reason_wrong_qty">Quantity was incorrect</string>
+    <string name="dispute_reason_quality">Quality issue</string>
+    <string name="dispute_reason_other">Other reason</string>
+    <string name="btn_submit_dispute">Submit Dispute</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="skip_dialog_title">Add Vacation / Skip</string>
+    <string name="skip_from_date">Start Date (YYYY-MM-DD)</string>
+    <string name="skip_to_date">End Date (YYYY-MM-DD)</string>
+    <string name="skip_note">Note (Optional)</string>
+    <string name="btn_save_skip">Save Skip</string>
+    <string name="intent_dialog_title">Pre-order Extra</string>
+    <string name="intent_date">Delivery Date (YYYY-MM-DD)</string>
+    <string name="intent_qty">Quantity</string>
+    <string name="btn_save_intent">Save Pre-order</string>
+    <string name="upi_info_title">UPI Payment</string>
+    <string name="upi_screenshot_warning">Screenshots do not count as ledger credit.</string>
+    <string name="btn_ok">OK</string>
+
+    <string name="collect_total_due">Total Customer Dues</string>
+    <string name="collect_screenshot_warning">Screenshots do not credit accounts — only record received cash here.</string>
+    <string name="collect_record_cash">Record Cash</string>
+    <string name="collect_amount_label">Amount in Rupees (₹)</string>
+    <string name="collect_note_label">Note (Optional)</string>
+    <string name="collect_submit_button">Save Payment</string>
+    <string name="collect_full_due">Full Due</string>
+    <string name="collect_settled">No Dues</string>
+    <string name="collect_empty">No customers with outstanding dues</string>
+
+    <string name="contacts_import_title">Import Customers</string>
+    <string name="contacts_privacy_notice">Only contacts you select are imported into Saajha Khata for billing. Your address book is never shared.</string>
+    <string name="contacts_search_placeholder">Search name or phone…</string>
+    <string name="contacts_select_all">Select All</string>
+    <string name="contacts_deselect_all">Deselect All</string>
+    <string name="contacts_import_action">Import (%1$d) Customers</string>
+    <string name="contacts_import_success">Imported %1$d customers (%2$d skipped)</string>
+    <string name="contacts_permission_denied">Contacts permission is needed to import customers from your phone book.</string>
+    <string name="contacts_permission_cta">Grant Contacts Permission</string>
+    <string name="contacts_empty_list">No contacts found</string>
+    <string name="contacts_no_selection">Select at least one contact to import</string>
+    <string name="btn_import_from_contacts">Add from Contacts</string>
+
+    <string name="helper_management_title">Staff &amp; Assistants</string>
+    <string name="helper_invite_button">Invite Assistant</string>
+    <string name="helper_dialog_title">Invite New Assistant</string>
+    <string name="helper_name_label">Assistant Name (Optional)</string>
+    <string name="helper_phone_label">Mobile Number</string>
+    <string name="helper_status_active">Active</string>
+    <string name="helper_status_revoked">Revoked</string>
+    <string name="helper_btn_revoke">Revoke</string>
+    <string name="helper_revoke_confirm_title">Revoke Assistant Access?</string>
+    <string name="helper_revoke_confirm_desc">This assistant will immediately lose access to your deliveries and customer accounts.</string>
+    <string name="helper_cash_toggle_title">Allow Assistants to Collect Cash</string>
+    <string name="helper_cash_toggle_desc">When enabled, assistants can record cash received during deliveries.</string>
+    <string name="helper_actor_badge">Assistant</string>
+    <string name="helper_empty_list">No assistants added yet. Invite an assistant to help with deliveries.</string>
+
+    <string name="dialog_add_customer_title">Add New Customer</string>
+    <string name="customer_name_label">Customer Name</string>
+    <string name="customer_phone_label">Mobile Number</string>
+    <string name="customer_address_label">Delivery Address / Flat / Room</string>
+    <string name="customer_rate_label">Custom Rate (Optional ₹)</string>
+    <string name="product_stock_label">Stock</string>
+    <string name="select_product_label">Product</string>
+    <string name="btn_save_customer">Save Customer</string>
+    <string name="update_stock_title">Update Stock</string>
+    <string name="current_stock_label">Available Stock</string>
+    <string name="sold_today_label">Sold Today</string>
+    <string name="enter_stock_hint">Enter available stock</string>
+    <string name="btn_update_stock">Set Stock</string>
+    <string name="edit_product_title">Edit Product</string>
+    <string name="btn_edit">Edit</string>
+
+    <string name="tab_order">Order</string>
+    <string name="search_customer_hint">Search customer by name, number, or route...</string>
+    <string name="select_products_hint">Select Products</string>
+    <string name="order_total_label">Order Total</string>
+    <string name="btn_record_order">Record Order</string>
+    <string name="order_recorded_success">Order recorded successfully!</string>
+    <string name="order_select_customer_warning">Please select a customer first</string>
+    <string name="order_select_product_warning">Please select at least one product with quantity &gt; 0</string>
+    <string name="dialog_delete_customer_title">Delete Customer</string>
+    <string name="dialog_delete_customer_desc">Are you sure you want to delete %s? This customer will be removed from your delivery list and records.</string>
+    <string name="btn_delete_confirm">Delete</string>
+    <string name="customer_deleted_success">Customer deleted successfully</string>
+    <string name="order_no_customer_selected">Select a customer above to start recording</string>
+    <string name="order_items_heading">Items &amp; Quantities</string>
+
+    <string name="filter_this_month">This Month</string>
+    <string name="filter_last_month">Last Month</string>
+    <string name="filter_all_time">All Time</string>
+    <string name="customer_history_title">Customer History</string>
+    <string name="order_history">Orders</string>
+    <string name="payment_history">Payments</string>
+    <string name="no_history_records">No records found for this period</string>
+    <string name="dialog_void_order_title">Cancel Order</string>
+    <string name="dialog_void_order_desc">Are you sure you want to cancel this order? The item quantity will be restored to your stock.</string>
+    <string name="delivery_status_delivered">Delivered</string>
+    <string name="delivery_status_pending">Pending</string>
+    <string name="delivery_no_order">No Order Today</string>
+
+    <string name="erp_export_title">ERP Reports &amp; Export</string>
+    <string name="erp_export_desc">Generate and export business reports in Excel, PDF, or WhatsApp format.</string>
+    <string name="report_type_sales">Sales Report</string>
+    <string name="report_type_stock">Stock &amp; Inventory</string>
+    <string name="report_type_khata">Khata Outstanding</string>
+    <string name="filter_today">Today</string>
+    <string name="filter_yesterday">Yesterday</string>
+    <string name="filter_this_week">This Week</string>
+    <string name="format_csv">Excel / CSV (.csv)</string>
+    <string name="format_pdf">PDF / Print Document</string>
+    <string name="format_whatsapp">WhatsApp Summary</string>
+    <string name="btn_export_share">Export &amp; Share</string>
+    <string name="export_generating">Generating report...</string>
+    <string name="dashboard_export_btn">Export Reports</string>
+    <string name="insights_title">Executive Insights</string>
+    <string name="report_total_sales">Total Sales</string>
+    <string name="report_total_valuation">Total Stock Valuation</string>
+    <string name="report_total_outstanding">Total Net Outstanding</string>
 </resources>

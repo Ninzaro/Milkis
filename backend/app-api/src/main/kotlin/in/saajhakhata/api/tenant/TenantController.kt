@@ -24,10 +24,20 @@ import java.util.UUID
 import org.springframework.http.ResponseEntity
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+
+data class UpdateTenantSettingsRequest(
+    val helper_can_cash: Boolean? = null
+)
+
+data class TenantSettingsResponse(
+    val tenant_id: UUID,
+    val helper_can_cash: Boolean
+)
 
 data class CreateTenantRequest(
     @field:NotBlank(message = "name is required")
@@ -89,6 +99,44 @@ class TenantController(
         )
     }
 
+    @PatchMapping("/tenants/settings")
+    @Transactional
+    fun updateTenantSettings(
+        @RequestBody req: UpdateTenantSettingsRequest
+    ): ResponseEntity<TenantSettingsResponse> {
+        roleGuard.requireOwner()
+        val ctx = TenantContextHolder.require()
+        val tenant = tenantRepository.findById(ctx.tenantId).orElse(null)
+            ?: return ResponseEntity.notFound().build()
+
+        val updated = tenant.copy(
+            helperCanCash = req.helper_can_cash ?: tenant.helperCanCash,
+            updatedAt = Instant.now()
+        )
+        tenantRepository.save(updated)
+
+        return ResponseEntity.ok(
+            TenantSettingsResponse(
+                tenant_id = updated.id,
+                helper_can_cash = updated.helperCanCash
+            )
+        )
+    }
+
+    @GetMapping("/tenants/settings")
+    fun getTenantSettings(): ResponseEntity<TenantSettingsResponse> {
+        val ctx = TenantContextHolder.require()
+        val tenant = tenantRepository.findById(ctx.tenantId).orElse(null)
+            ?: return ResponseEntity.notFound().build()
+
+        return ResponseEntity.ok(
+            TenantSettingsResponse(
+                tenant_id = tenant.id,
+                helper_can_cash = tenant.helperCanCash
+            )
+        )
+    }
+
     @GetMapping("/me")
     fun getMe(request: HttpServletRequest): ResponseEntity<MeResponse> {
         val user = request.getAttribute("authenticatedUser") as AuthenticatedUser
@@ -113,19 +161,22 @@ class TenantController(
         val tenantId = UuidV7.newId()
 
         // 1. Create Tenant
-        val tenant = TenantEntity(
+        val vertical = req.vertical.trim().ifBlank { "milk" }
+        tenantRepository.insert(
             id = tenantId,
             name = req.name.trim(),
-            vertical = req.vertical.trim().ifBlank { "milk" },
+            vertical = vertical,
             syncRev = 0,
             helperCanCash = true,
+            status = "ACTIVE",
+            tombstoneUntil = null,
+            purgedAt = null,
             createdAt = now,
             updatedAt = now
         )
-        tenantRepository.save(tenant)
 
         // 2. Assign OWNER membership
-        val membership = MembershipEntity(
+        membershipRepository.insert(
             id = UuidV7.newId(),
             tenantId = tenantId,
             userId = user.userId,
@@ -135,24 +186,23 @@ class TenantController(
             createdAt = now,
             updatedAt = now
         )
-        membershipRepository.save(membership)
 
         // 3. Initialize 14-day free trial subscription (§15)
         val trialEndsAt = now.plus(Duration.ofDays(14))
-        val subscription = SubscriptionEntity(
+        subscriptionRepository.insert(
             id = UuidV7.newId(),
             tenantId = tenantId,
             planId = "trial",
             status = "TRIAL",
             trialEndsAt = trialEndsAt,
             currentPeriodEndsAt = trialEndsAt,
+            razorpaySubId = null,
             createdAt = now,
             updatedAt = now
         )
-        subscriptionRepository.save(subscription)
 
         // 4. Seed catalog items from catalog_seed for the vertical (Design §10, line 519)
-        itemRepository.seedFromCatalog(tenantId, tenant.vertical, now)
+        itemRepository.seedFromCatalog(tenantId, vertical, now)
 
         // 5. Issue updated JWT token including new OWNER role
         val updatedRoles = authService.resolveUserRoles(user.userId, user.phone)
@@ -161,8 +211,8 @@ class TenantController(
         return ResponseEntity.ok(
             TenantResponse(
                 id = tenantId,
-                name = tenant.name,
-                vertical = tenant.vertical,
+                name = req.name.trim(),
+                vertical = vertical,
                 role = "OWNER",
                 access_token = newAccessToken
             )
