@@ -34,5 +34,8 @@ subprojects {
 
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
+        // Spring Boot pins Testcontainers 1.20, which asks for an API version that current Docker rejects
+        systemProperty("api.version", "1.44")
+        testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     }
 }
