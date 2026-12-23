@@ -33,5 +33,22 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      # The real file is private and gitignored. This one only lets the build and tests run.
+      - name: Write a placeholder google-services.json
+        run: |
+          cat > app/google-services.json <<'JSON'
+          {
+            "project_info": { "project_number": "0", "project_id": "ci-placeholder" },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:0:android:0",
+                "android_client_info": { "package_name": "in.saajhakhata.app" }
+              },
+              "api_key": [{ "current_key": "ci-placeholder" }]
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+
       - name: Run Android Lint & Unit Tests
         run: ./gradlew lintDebug testDebugUnitTest
