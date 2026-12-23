@@ -23,16 +23,6 @@ interface LedgerEntryDao {
           AND sync_status != 'CONFLICT'
         GROUP BY debtor_id
     """)
-    fun observeAllDebtorBilledTotals(tenantId: String): Flow<List<DebtorBilledTuple>>
-
-    @Query("""
-        SELECT debtor_id, COALESCE(SUM(amount_paise), 0) as total_billed_paise
-        FROM ledger_entry
-        WHERE tenant_id = :tenantId
-          AND confirm_state NOT IN ('VOIDED', 'SUPERSEDED')
-          AND sync_status != 'CONFLICT'
-        GROUP BY debtor_id
-    """)
     suspend fun getAllDebtorBilledTotals(tenantId: String): List<DebtorBilledTuple>
 
 
@@ -210,8 +200,9 @@ interface LedgerEntryDao {
     @Query("UPDATE ledger_entry SET confirm_state = :state, updated_at = :updatedAt WHERE id = :id")
     suspend fun updateConfirmState(id: String, state: String, updatedAt: Long)
 
+    // OR REPLACE: a pull may already have stored the server's copy under this id
     @Query("""
-        UPDATE ledger_entry 
+        UPDATE OR REPLACE ledger_entry 
         SET id = :serverId, 
             amount_paise = :amountPaise, 
             rate_paise = :ratePaise, 

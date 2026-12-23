@@ -19,6 +19,7 @@ import `in`.saajhakhata.app.util.UuidV7
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -343,12 +344,66 @@ class SyncEngine(
 
 
     /**
-     * Pushes pending mutations to POST /v1/sync/push and reconciles results.
+     * Adds a customer on this phone now and on the server at the next sync.
+     * The phone chooses the id, so entries recorded before that sync already point to the right customer.
+     */
+    suspend fun createDebtorOptimistic(
+        tenantId: String,
+        name: String,
+        phone: String,
+        address: String?,
+        routeSeq: Int
+    ): String {
+        val id = UuidV7.newString()
+        val now = System.currentTimeMillis()
+
+        val payloadJson = buildJsonObject {
+            put("name", name)
+            put("phone", phone)
+            put("route_seq", routeSeq)
+            address?.let { put("address", it) }
+        }.toString()
+        mutationDao.insert(
+            SyncMutationEntity(
+                clientUuid = id,
+                tenantId = tenantId,
+                mutationType = SyncMutationEntity.TYPE_DEBTOR_CREATE,
+                payloadJson = payloadJson,
+                payloadHash = HashUtils.sha256Hex(payloadJson),
+                clientTs = now,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        debtorDao.upsert(DebtorEntity(id = id, tenantId = tenantId, name = name, phone = phone, routeSeq = routeSeq))
+        return id
+    }
+
+    /**
+     * Pushes pending mutations, new customers first. Entries and payments of a customer the server
+     * has not accepted are held back: the server would refuse them for good.
      */
     suspend fun performPush(tenantId: String): Result<Int> {
-        val pending = mutationDao.getPendingMutations(tenantId)
-        if (pending.isEmpty()) return Result.success(0)
+        val (newDebtors, others) = mutationDao.getPendingMutations(tenantId)
+            .partition { it.mutationType == SyncMutationEntity.TYPE_DEBTOR_CREATE }
 
+        var pushed = 0
+        for (batch in newDebtors.chunked(PUSH_BATCH)) {
+            pushed += pushBatch(batch).getOrElse { return Result.failure(it) }
+        }
+
+        val unsaved = mutationDao.getUnsavedDebtorIds(tenantId).toSet()
+        val ready = others.filter { debtorIdOf(it) !in unsaved }
+        for (batch in ready.chunked(PUSH_BATCH)) {
+            pushed += pushBatch(batch).getOrElse { return Result.failure(it) }
+        }
+        return Result.success(pushed)
+    }
+
+    private fun debtorIdOf(mutation: SyncMutationEntity): String? =
+        Json.parseToJsonElement(mutation.payloadJson).jsonObject["debtor_id"]?.jsonPrimitive?.contentOrNull
+
+    private suspend fun pushBatch(pending: List<SyncMutationEntity>): Result<Int> {
         val now = System.currentTimeMillis()
         val clientUuids = pending.map { it.clientUuid }
         mutationDao.updateStatus(clientUuids, SyncMutationEntity.STATUS_SYNCING, now)
@@ -472,6 +527,24 @@ class SyncEngine(
                         )
                         ledgerEntryDao.upsert(remoteEntry)
                     }
+                    "UPSERT_DEBTOR" -> {
+                        val payloadObj = event.payload.jsonObject
+                        val debtorId = payloadObj["id"]?.jsonPrimitive?.contentOrNull ?: event.row_pk ?: continue
+                        val name = payloadObj["name"]?.jsonPrimitive?.contentOrNull ?: continue // deleted since
+                        val known = debtorDao.findById(tenantId, debtorId)
+                            ?: DebtorEntity(id = debtorId, tenantId = tenantId, name = name)
+                        debtorDao.upsert(
+                            known.copy(
+                                name = name,
+                                phone = payloadObj["phone"]?.jsonPrimitive?.contentOrNull ?: known.phone,
+                                routeSeq = payloadObj["route_seq"]?.jsonPrimitive?.intOrNull ?: known.routeSeq
+                            )
+                        )
+                    }
+                    "VOID_ENTRY" -> {
+                        val entryId = event.row_pk ?: continue
+                        ledgerEntryDao.updateConfirmState(entryId, LedgerEntryEntity.STATE_VOIDED, now)
+                    }
                     "SUPERSEDE_ENTRY" -> {
                         val entryId = event.row_pk ?: continue
                         ledgerEntryDao.supersede(entryId, now)
@@ -535,7 +608,11 @@ class SyncEngine(
                 syncStateDao.updateRev(tenantId, updatedRev, now)
             }
 
-            Result.success(body.events.size)
+            if (body.has_more) {
+                performPull(tenantId).map { it + body.events.size }
+            } else {
+                Result.success(body.events.size)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -570,7 +647,12 @@ class SyncEngine(
             }
             itemDao.upsertAll(itemEntities)
 
-            // 2. Debtors
+            // 2. Debtors. The server's balance covers everything ever billed and paid. The entries stored
+            // below are counted again from this phone, so only what came before them is kept here.
+            val billedBelow = snapshot.entries
+                .filter { it.confirm_state != LedgerEntryEntity.STATE_VOIDED && it.confirm_state != LedgerEntryEntity.STATE_SUPERSEDED }
+                .groupBy { it.debtor_id }
+                .mapValues { (_, entries) -> entries.sumOf { it.amount_paise } }
             val debtorEntities = snapshot.debtors.map {
                 DebtorEntity(
                     id = it.id,
@@ -578,7 +660,7 @@ class SyncEngine(
                     name = it.name,
                     phone = it.phone,
                     routeSeq = it.route_seq,
-                    balancePaise = it.balance_paise,
+                    balancePaise = it.balance_paise - (billedBelow[it.id] ?: 0L),
                     isActive = true
                 )
             }
@@ -648,6 +730,8 @@ class SyncEngine(
     }
 
     companion object {
+        private const val PUSH_BATCH = 200
+
         @Volatile
         private var INSTANCE: SyncEngine? = null
 

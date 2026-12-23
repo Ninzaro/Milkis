@@ -78,6 +78,7 @@ data class SyncMutationEntity(
         const val STATUS_CONFLICT = "CONFLICT"
         const val STATUS_REJECTED = "REJECTED"
 
+        const val TYPE_DEBTOR_CREATE = "DEBTOR_CREATE"
         const val TYPE_ENTRY_ACTUAL = "ENTRY_ACTUAL"
         const val TYPE_SKIP_UPSERT = "SKIP_UPSERT"
         const val TYPE_SKIP_DELETE = "SKIP_DELETE"

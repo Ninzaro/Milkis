@@ -945,6 +945,7 @@ fun VendorOrderScreen(
                                 db.ledgerEntryDao().voidAllForDebtor(tenantId, debtorId)
                                 // 3. Delete customer locally and remotely
                                 db.debtorDao().delete(tenantId, debtorId)
+                                db.syncMutationDao().deleteForDebtor(tenantId, debtorId)
                                 val res = debtorApi.deleteDebtor(debtorId)
                                 if (res.isSuccessful) {
                                     Log.d("VendorOrderScreen", "Debtor deleted on remote backend: $debtorId")

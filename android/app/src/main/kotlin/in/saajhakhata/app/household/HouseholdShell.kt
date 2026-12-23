@@ -123,6 +123,9 @@ fun HouseholdShell(
         .observeLiveByDebtorAndDates(tenantId, debtorId, listOf(todayIst, yesterdayIst))
         .collectAsState(initial = emptyList())
 
+    val dues by db.debtorDao().observeDues(tenantId).collectAsState(initial = emptyList())
+    val duePaise = dues.firstOrNull { it.debtor_id == debtorId }?.due_paise ?: 0L
+
     val monthTotalPaise by db.ledgerEntryDao()
         .observeMonthTotalPaise(tenantId, debtorId, startOfMonth, endOfMonth)
         .collectAsState(initial = 0L)
@@ -224,13 +227,15 @@ fun HouseholdShell(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = stringResource(R.string.household_month_balance_title),
+                        text = stringResource(
+                            if (duePaise < 0) R.string.household_advance_title else R.string.household_due_title
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = formatMoney(monthTotalPaise ?: 0L),
+                        text = formatMoney(kotlin.math.abs(duePaise)),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -238,8 +243,9 @@ fun HouseholdShell(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = stringResource(
-                            R.string.household_total_volume,
-                            formatQuantity(monthTotalQtyMilli ?: 0L, "L")
+                            R.string.household_month_delivered,
+                            formatQuantity(monthTotalQtyMilli ?: 0L, "L"),
+                            formatMoney(monthTotalPaise ?: 0L)
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

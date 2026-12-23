@@ -19,6 +19,7 @@ import `in`.saajhakhata.app.network.model.EntrySnapshotDto
 import `in`.saajhakhata.app.network.model.ItemSnapshotDto
 import `in`.saajhakhata.app.network.model.MutationResultDto
 import `in`.saajhakhata.app.network.model.PullResponse
+import `in`.saajhakhata.app.network.model.PushRequest
 import `in`.saajhakhata.app.network.model.PushResponse
 import `in`.saajhakhata.app.network.model.SnapshotResponse
 import `in`.saajhakhata.app.network.model.SyncEventDto
@@ -67,6 +68,8 @@ class SyncEngineTest {
         every { database.debtorDao() } returns debtorDao
         every { database.syncStateDao() } returns syncStateDao
         every { database.paymentDao() } returns paymentDao
+
+        coEvery { mutationDao.getUnsavedDebtorIds(any()) } returns emptyList()
 
         syncEngine = SyncEngine(database, syncApiService, sessionManager)
     }
@@ -296,7 +299,8 @@ class SyncEngineTest {
         assertTrue(snapshotResult.isSuccess)
 
         coVerify { itemDao.upsertAll(match { it.size == 1 && it[0].sku == "MILK_FC" }) }
-        coVerify { debtorDao.upsertAll(match { it.size == 1 && it[0].name == "Sharma Ji" }) }
+        // Owes 50.00 in all, of which this phone counts the 60.00 entry itself, so 10.00 was paid before
+        coVerify { debtorDao.upsertAll(match { it.size == 1 && it[0].name == "Sharma Ji" && it[0].balancePaise == -1000L }) }
         coVerify { ledgerEntryDao.upsertAll(match { it.size == 1 && it[0].id == entryId }) }
         coVerify { syncStateDao.upsert(match { it.syncRev == 42L }) }
     }
@@ -385,5 +389,92 @@ class SyncEngineTest {
 
         assertEquals(SyncMutationEntity.TYPE_PAYMENT_CASH, mutationSlot.captured.mutationType)
         assertEquals(SyncMutationEntity.STATUS_PENDING, mutationSlot.captured.status)
+    }
+
+    private fun mutation(type: String, payload: String, id: String = UUID.randomUUID().toString()) = SyncMutationEntity(
+        clientUuid = id, tenantId = tenantId, mutationType = type, payloadJson = payload, payloadHash = "hash", clientTs = 1L
+    )
+
+    private fun answerPush(result: (String) -> MutationResultDto): MutableList<List<String>> {
+        val sent = mutableListOf<List<String>>()
+        coEvery { syncApiService.push(any()) } answers {
+            val ids = firstArg<PushRequest>().mutations.map { it.client_uuid }
+            sent.add(ids)
+            Response.success(PushResponse(ids.map(result), "2026-10-03T00:00:00Z", "2026-10-03", 1L))
+        }
+        return sent
+    }
+
+    @Test
+    fun `a customer added offline is queued under the id used on this phone`() = runTest {
+        val debtorSlot = slot<DebtorEntity>()
+        val mutationSlot = slot<SyncMutationEntity>()
+        coEvery { debtorDao.upsert(capture(debtorSlot)) } returns Unit
+        coEvery { mutationDao.insert(capture(mutationSlot)) } returns Unit
+
+        val id = syncEngine.createDebtorOptimistic(tenantId, "Meena", "+919876500001", null, 7)
+
+        assertEquals(id, debtorSlot.captured.id)
+        assertEquals(id, mutationSlot.captured.clientUuid)
+        assertEquals("DEBTOR_CREATE", mutationSlot.captured.mutationType)
+        assertEquals(SyncMutationEntity.STATUS_PENDING, mutationSlot.captured.status)
+        assertEquals(
+            Json.parseToJsonElement("""{"name":"Meena","phone":"+919876500001","route_seq":7}"""),
+            Json.parseToJsonElement(mutationSlot.captured.payloadJson)
+        )
+    }
+
+    @Test
+    fun `new customers are pushed first and entries of a refused customer wait`() = runTest {
+        val refusedId = UUID.randomUUID().toString()
+        val waiting = mutation("ENTRY_ACTUAL", """{"debtor_id":"$refusedId"}""")
+        val other = mutation("ENTRY_ACTUAL", """{"debtor_id":"$debtorId"}""")
+        coEvery { mutationDao.getPendingMutations(tenantId) } returns
+            listOf(waiting, other, mutation("DEBTOR_CREATE", "{}", refusedId))
+        coEvery { mutationDao.getUnsavedDebtorIds(tenantId) } returns listOf(refusedId)
+        val sent = answerPush { MutationResultDto(client_uuid = it, result = "REJECTED", error_code = "PLAN_LIMIT") }
+
+        assertEquals(2, syncEngine.performPush(tenantId).getOrThrow())
+
+        assertEquals(listOf(listOf(refusedId), listOf(other.clientUuid)), sent)
+        coVerify { mutationDao.markRejected(refusedId, "PLAN_LIMIT", any(), any()) }
+    }
+
+    @Test
+    fun `pull stores customers, removes voided entries and reads every page`() = runTest {
+        val voidedId = UUID.randomUUID().toString()
+        var rev = 10L
+        coEvery { syncStateDao.getSyncState(tenantId) } answers { SyncStateEntity(tenantId = tenantId, syncRev = rev) }
+        coEvery { syncStateDao.updateRev(tenantId, any(), any()) } answers { rev = secondArg() }
+        coEvery { debtorDao.findById(tenantId, debtorId) } returns
+            DebtorEntity(id = debtorId, tenantId = tenantId, name = "Old name", routeSeq = 3, balancePaise = 700L)
+        val customer = buildJsonObject {
+            put("id", debtorId)
+            put("name", "New name")
+            put("phone", "+919876500001")
+            put("route_seq", 4)
+            put("balance_paise", 99900L)
+        }
+        coEvery { syncApiService.pull(10L) } returns Response.success(
+            PullResponse(
+                listOf(SyncEventDto(rev = 11L, visibility = "DEBTOR", op = "UPSERT_DEBTOR", payload = customer, row_pk = debtorId)),
+                latest_rev = 11L, has_more = true
+            )
+        )
+        coEvery { syncApiService.pull(11L) } returns Response.success(
+            PullResponse(
+                listOf(SyncEventDto(rev = 12L, visibility = "DEBTOR", op = "VOID_ENTRY", payload = buildJsonObject {}, row_pk = voidedId)),
+                latest_rev = 12L, has_more = false
+            )
+        )
+
+        assertEquals(2, syncEngine.performPull(tenantId).getOrThrow())
+
+        // The balance from before this phone's records must not change, or entries would be counted twice
+        coVerify {
+            debtorDao.upsert(match { it.name == "New name" && it.routeSeq == 4 && it.phone == "+919876500001" && it.balancePaise == 700L })
+        }
+        coVerify { ledgerEntryDao.updateConfirmState(voidedId, "VOIDED", any()) }
+        assertEquals(12L, rev)
     }
 }

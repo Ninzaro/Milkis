@@ -367,8 +367,9 @@ fun ErpExportDialog(
                         var totalDue = 0L
 
                         val rows = debtors.map { debtor ->
-                            val b = billedMap[debtor.id] ?: 0L
-                            val p = paidMap[debtor.id] ?: 0L
+                            // The balance from before this phone's records counts as billed, or as paid if in advance
+                            val b = (billedMap[debtor.id] ?: 0L) + maxOf(0L, debtor.balancePaise)
+                            val p = (paidMap[debtor.id] ?: 0L) + maxOf(0L, -debtor.balancePaise)
                             val d = maxOf(0L, b - p)
                             totalBilled += b
                             totalPaid += p

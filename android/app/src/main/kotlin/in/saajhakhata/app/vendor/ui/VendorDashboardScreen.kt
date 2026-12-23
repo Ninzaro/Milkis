@@ -108,14 +108,13 @@ fun VendorDashboardScreen(
     val dailyBreakdown by db.ledgerEntryDao().observeDailySalesBetween(tenantId, weekStartStr, weekEndStr)
         .collectAsState(initial = emptyList())
 
-    val billedTotals by db.ledgerEntryDao().observeAllDebtorBilledTotals(tenantId)
+    val dues by db.debtorDao().observeDues(tenantId)
         .collectAsState(initial = emptyList())
     val paidTotals by db.paymentDao().observeAllDebtorPaidTotals(tenantId)
         .collectAsState(initial = emptyList())
 
-    val totalBilled = billedTotals.sumOf { it.total_billed_paise }
     val totalPaid = paidTotals.sumOf { it.total_paid_paise }
-    val totalKhataOutstanding = maxOf(0L, totalBilled - totalPaid)
+    val totalKhataOutstanding = maxOf(0L, dues.sumOf { it.due_paise })
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),

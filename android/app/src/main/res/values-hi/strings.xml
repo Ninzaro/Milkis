@@ -40,7 +40,8 @@
     <string name="btn_record">दर्ज</string>
     <string name="btn_logout">लॉग आउट</string>
 
-    <string name="household_month_balance_title">इस महीने का बकाया</string>
+    <string name="household_due_title">कुल बकाया</string>
+    <string name="household_advance_title">एडवांस जमा</string>
     <string name="household_today_card_title">आज की डिलीवरी</string>
     <string name="household_confirmed_badge">सत्यापित (Confirmed)</string>
     <string name="household_disputed_badge">आपत्ति दर्ज (Disputed)</string>
@@ -75,7 +76,7 @@
     <string name="customer_address_hint">पता / मकान नंबर (वैकल्पिक)</string>
 
     <string name="household_empty_deliveries">आज कोई डिलीवरी दर्ज नहीं हुई</string>
-    <string name="household_total_volume">कुल डिलीवरी: %1$s</string>
+    <string name="household_month_delivered">इस महीने की डिलीवरी: %1$s (%2$s)</string>
     <string name="household_all_confirmed">आज की सभी डिलीवरी सत्यापित हैं ✓</string>
     <string name="dispute_dialog_title">डिलीवरी पर आपत्ति</string>
     <string name="dispute_dialog_desc">आपत्ति का कारण चुनें</string>
@@ -198,4 +199,12 @@
     <string name="report_total_sales">कुल बिक्री</string>
     <string name="report_total_valuation">कुल स्टॉक मूल्य</string>
     <string name="report_total_outstanding">कुल बकाया राशि</string>
+    <string name="refused_customers_title">सर्वर पर सेव नहीं हुआ</string>
+    <string name="refused_plan_limit">आपका प्लान भर गया है। प्लान बढ़ाएं, फिर दोबारा कोशिश करें।</string>
+    <string name="refused_phone_exists">इस नंबर का ग्राहक पहले से मौजूद है।</string>
+    <string name="refused_invalid_phone">मोबाइल नंबर सही नहीं है।</string>
+    <string name="refused_subscription">आपका सब्सक्रिप्शन खत्म हो गया है। रिन्यू करें, फिर दोबारा कोशिश करें।</string>
+    <string name="refused_not_owner">केवल मालिक ही ग्राहक जोड़ सकता है।</string>
+    <string name="refused_other">सर्वर इस ग्राहक को सेव नहीं कर सका।</string>
+    <string name="btn_try_again">दोबारा कोशिश करें</string>
 </resources>

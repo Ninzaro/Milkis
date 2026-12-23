@@ -40,7 +40,8 @@
     <string name="btn_record">Record</string>
     <string name="btn_logout">Log Out</string>
 
-    <string name="household_month_balance_title">This Month\'s Due</string>
+    <string name="household_due_title">Amount due</string>
+    <string name="household_advance_title">Paid in advance</string>
     <string name="household_today_card_title">Today\'s Delivery</string>
     <string name="household_confirmed_badge">Confirmed</string>
     <string name="household_disputed_badge">Disputed</string>
@@ -75,7 +76,7 @@
     <string name="customer_address_hint">Address / Door No (Optional)</string>
 
     <string name="household_empty_deliveries">No deliveries recorded today</string>
-    <string name="household_total_volume">Total Delivered: %1$s</string>
+    <string name="household_month_delivered">Delivered this month: %1$s (%2$s)</string>
     <string name="household_all_confirmed">All deliveries confirmed ✓</string>
     <string name="dispute_dialog_title">Dispute Delivery</string>
     <string name="dispute_dialog_desc">Select reason for dispute</string>
@@ -198,4 +199,12 @@
     <string name="report_total_sales">Total Sales</string>
     <string name="report_total_valuation">Total Stock Valuation</string>
     <string name="report_total_outstanding">Total Net Outstanding</string>
+    <string name="refused_customers_title">Not saved on the server</string>
+    <string name="refused_plan_limit">Your plan is full. Upgrade the plan, then try again.</string>
+    <string name="refused_phone_exists">A customer with this number already exists.</string>
+    <string name="refused_invalid_phone">The mobile number is not valid.</string>
+    <string name="refused_subscription">Your subscription has ended. Renew it, then try again.</string>
+    <string name="refused_not_owner">Only the owner can add customers.</string>
+    <string name="refused_other">The server could not save this customer.</string>
+    <string name="btn_try_again">Try again</string>
 </resources>

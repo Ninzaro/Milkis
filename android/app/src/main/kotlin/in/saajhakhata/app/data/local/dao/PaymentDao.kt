@@ -56,8 +56,9 @@ interface PaymentDao {
     """)
     suspend fun getAllDebtorPaidTotals(tenantId: String): List<DebtorPaidTuple>
 
+    // OR REPLACE: a pull may already have stored the server's copy under this id
     @Query("""
-        UPDATE payment 
+        UPDATE OR REPLACE payment 
         SET id = :serverId, 
             sync_status = 'SYNCED', 
             updated_at = :updatedAt 

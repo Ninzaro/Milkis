@@ -7,8 +7,29 @@ import androidx.room.Query
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import kotlinx.coroutines.flow.Flow
 
+data class DebtorDueTuple(
+    val debtor_id: String,
+    val due_paise: Long
+)
+
 @Dao
 interface DebtorDao {
+
+    /** What each customer owes: the balance from before this phone's records, plus billed, less paid. */
+    @Query("""
+        SELECT d.id AS debtor_id,
+               d.balance_paise
+               + (SELECT COALESCE(SUM(e.amount_paise), 0) FROM ledger_entry e
+                   WHERE e.tenant_id = d.tenant_id AND e.debtor_id = d.id
+                     AND e.confirm_state NOT IN ('VOIDED', 'SUPERSEDED')
+                     AND e.sync_status != 'CONFLICT')
+               - (SELECT COALESCE(SUM(p.amount_paise), 0) FROM payment p
+                   WHERE p.tenant_id = d.tenant_id AND p.debtor_id = d.id AND p.status = 'POSTED')
+               AS due_paise
+        FROM debtor d
+        WHERE d.tenant_id = :tenantId AND d.is_active = 1
+    """)
+    fun observeDues(tenantId: String): Flow<List<DebtorDueTuple>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(debtor: DebtorEntity)

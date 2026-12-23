@@ -32,6 +32,7 @@ data class DebtorEntity(
     @ColumnInfo(name = "route_seq")
     val routeSeq: Int = 0,
 
+    /** Owed before the entries and payments stored on this phone. See DebtorDao.observeDues for the full amount. */
     @ColumnInfo(name = "balance_paise")
     val balancePaise: Long = 0L,
 

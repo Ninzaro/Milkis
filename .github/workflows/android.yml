@@ -52,3 +52,7 @@ jobs:
 
       - name: Run Android Lint & Unit Tests
         run: ./gradlew lintDebug testDebugUnitTest
+
+      # Migrations are written from these files, so each database version must be committed
+      - name: Check that the Room schema is committed
+        run: git add -N app/schemas && git diff --exit-code app/schemas

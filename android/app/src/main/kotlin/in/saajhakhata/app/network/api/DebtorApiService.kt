@@ -1,7 +1,5 @@
 package `in`.saajhakhata.app.network.api
 
-import `in`.saajhakhata.app.network.model.CreateDebtorRequest
-import `in`.saajhakhata.app.network.model.DebtorResponse
 import `in`.saajhakhata.app.network.model.ImportContactsRequest
 import `in`.saajhakhata.app.network.model.ImportContactsResponse
 import retrofit2.Response
@@ -16,11 +14,6 @@ interface DebtorApiService {
     suspend fun importContacts(
         @Body request: ImportContactsRequest
     ): Response<ImportContactsResponse>
-
-    @POST("v1/debtors")
-    suspend fun createDebtor(
-        @Body request: CreateDebtorRequest
-    ): Response<DebtorResponse>
 
     @DELETE("v1/debtors/{id}")
     suspend fun deleteDebtor(

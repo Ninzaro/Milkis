@@ -27,7 +27,7 @@ import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
         SyncStateEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class SaajhaKhataDatabase : RoomDatabase() {
 
@@ -51,7 +51,8 @@ abstract class SaajhaKhataDatabase : RoomDatabase() {
                     SaajhaKhataDatabase::class.java,
                     DB_NAME
                 )
-                    .fallbackToDestructiveMigration()
+                    // No destructive fallback: it would erase records that are not synced yet.
+                    // Raising the version needs a Migration, written from the files in app/schemas.
                     .build()
                     .also { INSTANCE = it }
             }

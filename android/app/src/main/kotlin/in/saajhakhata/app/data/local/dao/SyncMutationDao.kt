@@ -13,7 +13,8 @@ interface SyncMutationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(mutation: SyncMutationEntity)
 
-    @Query("SELECT * FROM sync_mutation WHERE tenant_id = :tenantId AND status = 'PENDING' ORDER BY client_ts ASC")
+    // SYNCING too: a sync cut off half way leaves its rows there. Sending twice is safe, the server answers DUPLICATE.
+    @Query("SELECT * FROM sync_mutation WHERE tenant_id = :tenantId AND status IN ('PENDING', 'SYNCING') ORDER BY client_ts ASC")
     suspend fun getPendingMutations(tenantId: String): List<SyncMutationEntity>
 
     @Query("UPDATE sync_mutation SET status = :status, tries = tries + 1, updated_at = :updatedAt WHERE client_uuid IN (:clientUuids)")
@@ -59,7 +60,21 @@ interface SyncMutationDao {
     @Query("SELECT * FROM sync_mutation WHERE tenant_id = :tenantId AND status = 'CONFLICT' ORDER BY created_at DESC")
     fun observeConflicts(tenantId: String): Flow<List<SyncMutationEntity>>
 
-    @Query("SELECT COUNT(*) FROM sync_mutation WHERE tenant_id = :tenantId AND status = 'PENDING'")
+    /** Customers the server does not have yet. Their entries and payments must wait. */
+    @Query("SELECT client_uuid FROM sync_mutation WHERE tenant_id = :tenantId AND mutation_type = 'DEBTOR_CREATE' AND status != 'APPLIED'")
+    suspend fun getUnsavedDebtorIds(tenantId: String): List<String>
+
+    @Query("SELECT * FROM sync_mutation WHERE tenant_id = :tenantId AND mutation_type = 'DEBTOR_CREATE' AND status = 'REJECTED' ORDER BY client_ts ASC")
+    fun observeRefusedDebtors(tenantId: String): Flow<List<SyncMutationEntity>>
+
+    @Query("UPDATE sync_mutation SET status = 'PENDING' WHERE tenant_id = :tenantId AND mutation_type = 'DEBTOR_CREATE' AND status = 'REJECTED'")
+    suspend fun retryRefusedDebtors(tenantId: String)
+
+    /** The customer was deleted, so nothing about them needs sending. */
+    @Query("DELETE FROM sync_mutation WHERE tenant_id = :tenantId AND (client_uuid = :debtorId OR payload_json LIKE '%\"debtor_id\":\"' || :debtorId || '\"%')")
+    suspend fun deleteForDebtor(tenantId: String, debtorId: String)
+
+    @Query("SELECT COUNT(*) FROM sync_mutation WHERE tenant_id = :tenantId AND status IN ('PENDING', 'SYNCING')")
     fun countPending(tenantId: String): Flow<Int>
 
     @Query("SELECT * FROM sync_mutation WHERE client_uuid = :clientUuid")

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import java.util.Calendar
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
+import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
@@ -41,8 +42,6 @@ import androidx.compose.material3.FilterChip
 import `in`.saajhakhata.app.vendor.ui.VendorDashboardScreen
 import `in`.saajhakhata.app.vendor.ui.VendorOrderScreen
 import `in`.saajhakhata.app.vendor.ui.VendorProductsScreen
-import `in`.saajhakhata.app.network.model.CreateDebtorRequest
-import java.util.UUID
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -623,15 +622,11 @@ fun VendorKhataScreen(
     val tenantId = sessionData.activeTenantId ?: ""
 
     val debtors by db.debtorDao().observeActiveDebtors(tenantId).collectAsState(initial = emptyList())
-    val billedTotals by db.ledgerEntryDao().observeAllDebtorBilledTotals(tenantId).collectAsState(initial = emptyList())
-    val paidTotals by db.paymentDao().observeAllDebtorPaidTotals(tenantId).collectAsState(initial = emptyList())
+    val dues by db.debtorDao().observeDues(tenantId).collectAsState(initial = emptyList())
+    val dueMap = remember(dues) { dues.associate { it.debtor_id to it.due_paise } }
 
-    val billedMap = remember(billedTotals) { billedTotals.associate { it.debtor_id to it.total_billed_paise } }
-    val paidMap = remember(paidTotals) { paidTotals.associate { it.debtor_id to it.total_paid_paise } }
-
-    val totalBilled = billedMap.values.sum()
-    val totalPaid = paidMap.values.sum()
-    val netKhataPaise = totalBilled - totalPaid
+    val netKhataPaise = dueMap.values.sum()
+    val refusedDebtors by db.syncMutationDao().observeRefusedDebtors(tenantId).collectAsState(initial = emptyList())
 
     var showAddCustomerDialog by remember { mutableStateOf(false) }
     var selectedDebtorForPayment by remember { mutableStateOf<DebtorEntity?>(null) }
@@ -660,6 +655,20 @@ fun VendorKhataScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+        }
+
+        if (refusedDebtors.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            RefusedCustomersCard(
+                refused = refusedDebtors,
+                names = debtors.associate { it.id to it.name },
+                onRetry = {
+                    scope.launch {
+                        db.syncMutationDao().retryRefusedDebtors(tenantId)
+                        SyncWorker.enqueueExpedited(context)
+                    }
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -739,9 +748,7 @@ fun VendorKhataScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(debtors, key = { it.id }) { debtor ->
-                    val billed = billedMap[debtor.id] ?: 0L
-                    val paid = paidMap[debtor.id] ?: 0L
-                    val due = billed - paid
+                    val due = dueMap[debtor.id] ?: 0L
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -809,50 +816,19 @@ fun VendorKhataScreen(
 
     if (showAddCustomerDialog) {
         AddCustomerDialog(
+            usedPhones = debtors.mapNotNull { it.phone?.takeLast(10) }.toSet(),
             onDismiss = { showAddCustomerDialog = false },
             onSubmit = { name, phone, address ->
                 scope.launch {
-                    try {
-                        val resp = debtorApi.createDebtor(
-                            CreateDebtorRequest(
-                                name = name,
-                                phone = phone,
-                                address = address
-                            )
-                        )
-                        val serverId = if (resp.isSuccessful && resp.body() != null) {
-                            resp.body()!!.id
-                        } else {
-                            UUID.randomUUID().toString()
-                        }
-                        val nextSeq = (debtors.maxOfOrNull { it.routeSeq } ?: 0) + 1
-                        val debtorEntity = DebtorEntity(
-                            id = serverId,
-                            tenantId = tenantId,
-                            name = name,
-                            phone = phone,
-                            routeSeq = nextSeq,
-                            balancePaise = 0L,
-                            isActive = true
-                        )
-                        db.debtorDao().upsert(debtorEntity)
-                        SyncWorker.enqueueExpedited(context)
-                        showAddCustomerDialog = false
-                    } catch (e: Exception) {
-                        val offlineId = UUID.randomUUID().toString()
-                        val nextSeq = (debtors.maxOfOrNull { it.routeSeq } ?: 0) + 1
-                        val debtorEntity = DebtorEntity(
-                            id = offlineId,
-                            tenantId = tenantId,
-                            name = name,
-                            phone = phone,
-                            routeSeq = nextSeq,
-                            balancePaise = 0L,
-                            isActive = true
-                        )
-                        db.debtorDao().upsert(debtorEntity)
-                        showAddCustomerDialog = false
-                    }
+                    syncEngine.createDebtorOptimistic(
+                        tenantId = tenantId,
+                        name = name,
+                        phone = phone,
+                        address = address,
+                        routeSeq = (debtors.maxOfOrNull { it.routeSeq } ?: 0) + 1
+                    )
+                    SyncWorker.enqueueExpedited(context)
+                    showAddCustomerDialog = false
                 }
             }
         )
@@ -868,7 +844,7 @@ fun VendorKhataScreen(
     }
 
     selectedDebtorForPayment?.let { debtor ->
-        val currentDue = maxOf(0L, (billedMap[debtor.id] ?: 0L) - (paidMap[debtor.id] ?: 0L))
+        val currentDue = maxOf(0L, dueMap[debtor.id] ?: 0L)
         RecordCashDialog(
             debtor = debtor,
             currentDuePaise = currentDue,
@@ -924,6 +900,7 @@ fun VendorKhataScreen(
                                 db.ledgerEntryDao().voidAllForDebtor(tenantId, debtorId)
                                 // 3. Delete debtor
                                 db.debtorDao().delete(tenantId, debtorId)
+                                db.syncMutationDao().deleteForDebtor(tenantId, debtorId)
                                 debtorApi.deleteDebtor(debtorId)
                                 SyncWorker.enqueueExpedited(context)
                             } catch (e: Exception) {
@@ -1410,8 +1387,50 @@ private fun CustomerHistoryDialog(
     }
 }
 
+/** Customers added on this phone that the server refused, with the reason and a way to send them again. */
+@Composable
+private fun RefusedCustomersCard(
+    refused: List<SyncMutationEntity>,
+    names: Map<String, String>,
+    onRetry: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.refused_customers_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            refused.forEach { mutation ->
+                val reason = when (mutation.errorCode) {
+                    "PLAN_LIMIT" -> R.string.refused_plan_limit
+                    "PHONE_EXISTS" -> R.string.refused_phone_exists
+                    "INVALID_PHONE" -> R.string.refused_invalid_phone
+                    "SUBSCRIPTION_EXPIRED", "NO_SUBSCRIPTION" -> R.string.refused_subscription
+                    "FORBIDDEN" -> R.string.refused_not_owner
+                    else -> R.string.refused_other
+                }
+                Text(
+                    text = "${names[mutation.clientUuid].orEmpty()}: ${stringResource(reason)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            TextButton(onClick = onRetry) {
+                Text(stringResource(R.string.btn_try_again))
+            }
+        }
+    }
+}
+
 @Composable
 private fun AddCustomerDialog(
+    usedPhones: Set<String>,
     onDismiss: () -> Unit,
     onSubmit: (name: String, phone: String, address: String?) -> Unit
 ) {
@@ -1420,6 +1439,7 @@ private fun AddCustomerDialog(
     var addressInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
+    val phoneExistsMessage = stringResource(R.string.refused_phone_exists)
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -1478,6 +1498,10 @@ private fun AddCustomerDialog(
                         errorMessage = "Enter valid 10-digit mobile number"
                         return@Button
                     }
+                    if (phoneInput in usedPhones) {
+                        errorMessage = phoneExistsMessage
+                        return@Button
+                    }
                     isSubmitting = true
                     onSubmit(trimmedName, "+91$phoneInput", addressInput.trim().ifBlank { null })
                 }
@@ -1505,22 +1529,13 @@ fun VendorCollectScreen(sessionData: SessionData) {
     val tenantId = sessionData.activeTenantId ?: ""
 
     val debtors by db.debtorDao().observeActiveDebtors(tenantId).collectAsState(initial = emptyList())
-    val billedTotals by db.ledgerEntryDao().observeAllDebtorBilledTotals(tenantId).collectAsState(initial = emptyList())
-    val paidTotals by db.paymentDao().observeAllDebtorPaidTotals(tenantId).collectAsState(initial = emptyList())
-
-    val billedMap = remember(billedTotals) { billedTotals.associate { it.debtor_id to it.total_billed_paise } }
-    val paidMap = remember(paidTotals) { paidTotals.associate { it.debtor_id to it.total_paid_paise } }
+    val dues by db.debtorDao().observeDues(tenantId).collectAsState(initial = emptyList())
+    val dueMap = remember(dues) { dues.associate { it.debtor_id to it.due_paise } }
 
     var selectedDebtorForPayment by remember { mutableStateOf<DebtorEntity?>(null) }
 
-    // Calculate dues per debtor: billed actuals - posted payments
-    val debtorDues = remember(debtors, billedMap, paidMap) {
-        debtors.map { debtor ->
-            val billed = billedMap[debtor.id] ?: 0L
-            val paid = paidMap[debtor.id] ?: 0L
-            val due = billed - paid
-            DebtorDueItem(debtor = debtor, duePaise = due)
-        }
+    val debtorDues = remember(debtors, dueMap) {
+        debtors.map { DebtorDueItem(debtor = it, duePaise = dueMap[it.id] ?: 0L) }
     }
 
     val totalOutstandingPaise = remember(debtorDues) {
@@ -1662,7 +1677,7 @@ fun VendorCollectScreen(sessionData: SessionData) {
 
     // Cash Recording Dialog
     selectedDebtorForPayment?.let { debtor ->
-        val currentDue = maxOf(0L, (billedMap[debtor.id] ?: 0L) - (paidMap[debtor.id] ?: 0L))
+        val currentDue = maxOf(0L, dueMap[debtor.id] ?: 0L)
         RecordCashDialog(
             debtor = debtor,
             currentDuePaise = currentDue,
