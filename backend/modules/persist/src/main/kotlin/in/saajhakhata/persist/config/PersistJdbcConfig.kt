@@ -32,7 +32,10 @@ object ListToPgArrayConverter : Converter<List<String>, kotlin.Array<String>> {
 }
 
 @Configuration
-@EnableJdbcRepositories(basePackages = ["in.saajhakhata.persist.repository"])
+@EnableJdbcRepositories(
+    basePackages = ["in.saajhakhata.persist.repository"],
+    repositoryBaseClass = InsertOrUpdateRepository::class
+)
 class PersistJdbcConfig : AbstractJdbcConfiguration() {
     override fun jdbcDialect(operations: NamedParameterJdbcOperations): Dialect = PostgresDialect.INSTANCE
 

@@ -2,12 +2,14 @@ package `in`.saajhakhata.persist.repository
 
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.config.PersistJdbcConfig
+import `in`.saajhakhata.persist.entity.AuditEventEntity
 import `in`.saajhakhata.persist.entity.GatewayEventEntity
 import `in`.saajhakhata.persist.entity.LedgerEntryEntity
 import `in`.saajhakhata.persist.entity.PaymentEntity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import java.util.Properties
 import java.util.UUID
 import javax.sql.DataSource
 import org.assertj.core.api.Assertions.assertThat
@@ -34,7 +36,7 @@ import org.testcontainers.containers.PostgreSQLContainer
 class RealDatabaseWriteTest {
 
     @Configuration
-    @Import(PersistJdbcConfig::class, SyncEventRepository::class)
+    @Import(PersistJdbcConfig::class, SyncEventRepository::class, MutationAckRepository::class)
     class Db {
         @Bean(initMethod = "start", destroyMethod = "stop")
         fun postgres() = PostgreSQLContainer("postgres:16-alpine")
@@ -42,6 +44,8 @@ class RealDatabaseWriteTest {
         @Bean
         fun dataSource(postgres: PostgreSQLContainer<*>): DataSource {
             val ds = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+            // Same setting as spring.datasource.hikari.data-source-properties in application.yml
+            ds.connectionProperties = Properties().apply { setProperty("stringtype", "unspecified") }
             Flyway.configure().dataSource(ds).load().migrate()
             return ds
         }
@@ -60,6 +64,8 @@ class RealDatabaseWriteTest {
     @Autowired private lateinit var payments: PaymentRepository
     @Autowired private lateinit var gatewayEvents: GatewayEventRepository
     @Autowired private lateinit var syncEvents: SyncEventRepository
+    @Autowired private lateinit var acks: MutationAckRepository
+    @Autowired private lateinit var audits: AuditEventRepository
 
     private val now: Instant = Instant.now().truncatedTo(ChronoUnit.MILLIS)
     private val tenantId = UuidV7.newId()
@@ -108,6 +114,26 @@ class RealDatabaseWriteTest {
         )
         gatewayEvents.save(event)
         assertThat(gatewayEvents.findByGatewayAndEventId("razorpay", event.eventId)).isNotNull
+    }
+
+    @Test
+    fun `an audit row is saved`() {
+        val audit = AuditEventEntity(
+            id = UuidV7.newId(), tenantId = tenantId, actorUserId = UuidV7.newId(), actorRole = "OWNER",
+            action = "HELPER_INVITED", entityType = "MEMBERSHIP", entityId = UuidV7.newId(),
+            details = "{}", createdAt = now
+        )
+        audits.save(audit)
+        assertThat(audits.findById(audit.id)).isPresent
+    }
+
+    @Test
+    fun `a repeated phone upload is recognised by its first acknowledgement`() {
+        val clientUuid = UUID.randomUUID()
+        val first = UuidV7.newId()
+        acks.upsertAckOnConflict(tenantId, clientUuid, "ACTUAL", LocalDate.of(2026, 12, 23), "hash", "APPLIED", first, now)
+        val again = acks.upsertAckOnConflict(tenantId, clientUuid, "ACTUAL", LocalDate.of(2026, 12, 23), "hash", "APPLIED", UuidV7.newId(), now)
+        assertThat(again.serverId).isEqualTo(first)
     }
 
     @Test

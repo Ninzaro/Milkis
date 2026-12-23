@@ -8,6 +8,9 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/saajhakhata}
     username: ${SPRING_DATASOURCE_USERNAME:saajhakhata}
     password: ${SPRING_DATASOURCE_PASSWORD:saajhakhata_dev_password}
+    hikari:
+      data-source-properties:
+        stringtype: unspecified # lets String fields be saved into JSONB columns
   flyway:
     enabled: ${SPRING_FLYWAY_ENABLED:true}
   data:

@@ -18,6 +18,7 @@ import `in`.saajhakhata.persist.entity.SubscriptionEntity
 import `in`.saajhakhata.persist.entity.SyncEventEntity
 import `in`.saajhakhata.persist.entity.TenantEntity
 import `in`.saajhakhata.persist.entity.UserDeviceTokenEntity
+import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -30,7 +31,7 @@ import org.springframework.stereotype.Repository
 
 @Repository
 interface TenantRepository : CrudRepository<TenantEntity, UUID> {
-    @Modifying
+    // Not @Modifying: RETURNING gives a result, which an update call rejects
     @Query("UPDATE tenant SET sync_rev = sync_rev + 1 WHERE id = :tenantId RETURNING sync_rev")
     fun incrementSyncRev(tenantId: UUID): Long
 
@@ -555,7 +556,7 @@ class MutationAckRepository(
             .param("payloadHash", payloadHash)
             .param("result", result)
             .param("serverId", serverId)
-            .param("createdAt", createdAt)
+            .param("createdAt", Timestamp.from(createdAt)) // the driver cannot bind an Instant
             .query { rs, _ ->
                 MutationAckEntity(
                     tenantId = rs.getObject("tenant_id", UUID::class.java),
@@ -645,7 +646,7 @@ class SyncEventRepository(
             .param("op", op)
             .param("rowPk", rowPk)
             .param("payload", payload)
-            .param("createdAt", createdAt)
+            .param("createdAt", Timestamp.from(createdAt)) // the driver cannot bind an Instant
             .update()
     }
 
