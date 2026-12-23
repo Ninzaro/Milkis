@@ -57,18 +57,19 @@ interface SyncMutationDao {
         updatedAt: Long
     )
 
-    @Query("SELECT * FROM sync_mutation WHERE tenant_id = :tenantId AND status = 'CONFLICT' ORDER BY created_at DESC")
-    fun observeConflicts(tenantId: String): Flow<List<SyncMutationEntity>>
+    /** Changes the server did not accept. */
+    @Query("SELECT * FROM sync_mutation WHERE tenant_id = :tenantId AND status IN ('CONFLICT', 'REJECTED') ORDER BY client_ts ASC")
+    fun observeRefused(tenantId: String): Flow<List<SyncMutationEntity>>
 
     /** Customers the server does not have yet. Their entries and payments must wait. */
     @Query("SELECT client_uuid FROM sync_mutation WHERE tenant_id = :tenantId AND mutation_type = 'DEBTOR_CREATE' AND status != 'APPLIED'")
     suspend fun getUnsavedDebtorIds(tenantId: String): List<String>
 
-    @Query("SELECT * FROM sync_mutation WHERE tenant_id = :tenantId AND mutation_type = 'DEBTOR_CREATE' AND status = 'REJECTED' ORDER BY client_ts ASC")
-    fun observeRefusedDebtors(tenantId: String): Flow<List<SyncMutationEntity>>
-
     @Query("UPDATE sync_mutation SET status = 'PENDING' WHERE tenant_id = :tenantId AND mutation_type = 'DEBTOR_CREATE' AND status = 'REJECTED'")
     suspend fun retryRefusedDebtors(tenantId: String)
+
+    @Query("DELETE FROM sync_mutation WHERE client_uuid IN (:clientUuids)")
+    suspend fun delete(clientUuids: List<String>)
 
     /** The customer was deleted, so nothing about them needs sending. */
     @Query("DELETE FROM sync_mutation WHERE tenant_id = :tenantId AND (client_uuid = :debtorId OR payload_json LIKE '%\"debtor_id\":\"' || :debtorId || '\"%')")

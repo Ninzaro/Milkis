@@ -32,7 +32,7 @@
     <string name="sync_synced">सिंक हो गया</string>
     <string name="sync_syncing">सिंक हो रहा है...</string>
     <string name="sync_pending">%1$d बाकी</string>
-    <string name="sync_conflict_alert">%1$d टकराव पर ध्यान दें</string>
+    <string name="sync_conflict_alert">%1$d सर्वर पर सेव नहीं हुए। खाता देखें।</string>
 
     <string name="vendor_route_morning_title">मॉर्निंग डिलीवरी (05:30 AM)</string>
     <string name="route_stats_prefix">कुल</string>
@@ -199,12 +199,21 @@
     <string name="report_total_sales">कुल बिक्री</string>
     <string name="report_total_valuation">कुल स्टॉक मूल्य</string>
     <string name="report_total_outstanding">कुल बकाया राशि</string>
-    <string name="refused_customers_title">सर्वर पर सेव नहीं हुआ</string>
+    <string name="refused_title">सर्वर पर सेव नहीं हुआ</string>
     <string name="refused_plan_limit">आपका प्लान भर गया है। प्लान बढ़ाएं, फिर दोबारा कोशिश करें।</string>
     <string name="refused_phone_exists">इस नंबर का ग्राहक पहले से मौजूद है।</string>
     <string name="refused_invalid_phone">मोबाइल नंबर सही नहीं है।</string>
     <string name="refused_subscription">आपका सब्सक्रिप्शन खत्म हो गया है। रिन्यू करें, फिर दोबारा कोशिश करें।</string>
-    <string name="refused_not_owner">केवल मालिक ही ग्राहक जोड़ सकता है।</string>
-    <string name="refused_other">सर्वर इस ग्राहक को सेव नहीं कर सका।</string>
+    <string name="refused_not_owner">यह केवल मालिक कर सकता है।</string>
+    <string name="refused_other">सर्वर इसे सेव नहीं कर सका।</string>
     <string name="btn_try_again">दोबारा कोशिश करें</string>
+    <string name="refused_helper_cash">मालिक ने आपको नकद दर्ज करने की अनुमति नहीं दी है।</string>
+    <string name="refused_other_recorder">यह डिलीवरी किसी और ने पहले ही दर्ज कर दी है।</string>
+    <string name="refused_needs_correction">ग्राहक इस डिलीवरी की पुष्टि कर चुका है। ग्राहक के इतिहास में इसे रद्द करें, फिर दोबारा दर्ज करें।</string>
+    <string name="refused_rate_changed">कीमत बदल गई है। दोबारा दर्ज करें।</string>
+    <string name="refused_old_date">यह तारीख दर्ज करने के लिए बहुत पुरानी है।</string>
+    <string name="refused_customer_missing">यह ग्राहक हटा दिया गया है।</string>
+    <string name="refused_not_counted">ये बकाया में नहीं जोड़े गए हैं।</string>
+    <string name="refused_more">और %1$d</string>
+    <string name="btn_remove_from_list">सूची से हटाएं</string>
 </resources>

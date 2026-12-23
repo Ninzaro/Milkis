@@ -18,6 +18,7 @@ import `in`.saajhakhata.app.network.model.DebtorSnapshotDto
 import `in`.saajhakhata.app.network.model.EntrySnapshotDto
 import `in`.saajhakhata.app.network.model.ItemSnapshotDto
 import `in`.saajhakhata.app.network.model.MutationResultDto
+import `in`.saajhakhata.app.network.model.PaymentSnapshotDto
 import `in`.saajhakhata.app.network.model.PullResponse
 import `in`.saajhakhata.app.network.model.PushRequest
 import `in`.saajhakhata.app.network.model.PushResponse
@@ -27,6 +28,7 @@ import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.util.UuidV7
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -476,5 +478,80 @@ class SyncEngineTest {
         }
         coVerify { ledgerEntryDao.updateConfirmState(voidedId, "VOIDED", any()) }
         assertEquals(12L, rev)
+    }
+
+    @Test
+    fun `cancelling a delivery queues it for the server and puts the stock back`() = runTest {
+        val entry = LedgerEntryEntity(
+            id = "entry-1", tenantId = tenantId, debtorId = debtorId, itemId = itemId, serviceDate = "2026-10-03",
+            qtyMilli = 1500L, ratePaise = 6000L, amountPaise = 9000L, createdAt = 1L, updatedAt = 1L
+        )
+        coEvery { itemDao.findById(tenantId, itemId) } returns ItemEntity(
+            id = itemId, tenantId = tenantId, sku = "milk", name = "Milk", unitCode = "L", stepMilli = 500L,
+            defaultRatePaise = 6000L, stockQtyMilli = 1000L
+        )
+        val queued = slot<SyncMutationEntity>()
+        coEvery { mutationDao.insert(capture(queued)) } returns Unit
+
+        syncEngine.voidEntryOptimistic(tenantId, entry)
+
+        coVerify { ledgerEntryDao.voidEntry(tenantId, "entry-1", any()) }
+        coVerify { itemDao.updateStock(tenantId, itemId, 2500L) }
+        assertEquals("ENTRY_VOID", queued.captured.mutationType)
+        assertEquals("2026-10-03", queued.captured.serviceDate)
+        assertEquals(
+            Json.parseToJsonElement("""{"debtor_id":"$debtorId","entry_id":"entry-1","service_date":"2026-10-03"}"""),
+            Json.parseToJsonElement(queued.captured.payloadJson)
+        )
+    }
+
+    @Test
+    fun `a cancellation the server does not allow is undone`() = runTest {
+        val cancel = mutation("ENTRY_VOID", """{"debtor_id":"$debtorId","entry_id":"entry-1"}""")
+        coEvery { mutationDao.getPendingMutations(tenantId) } returns listOf(cancel)
+        answerPush { MutationResultDto(client_uuid = it, result = "REJECTED", error_code = "FORBIDDEN") }
+
+        syncEngine.performPush(tenantId).getOrThrow()
+
+        coVerify { ledgerEntryDao.undoVoid("entry-1", any()) }
+    }
+
+    @Test
+    fun `deleting a customer drops their queued changes, then queues the delete`() = runTest {
+        val queued = slot<SyncMutationEntity>()
+        coEvery { mutationDao.insert(capture(queued)) } returns Unit
+
+        syncEngine.deleteDebtorOptimistic(tenantId, debtorId)
+
+        coVerifyOrder {
+            mutationDao.deleteForDebtor(tenantId, debtorId)
+            mutationDao.insert(any())
+        }
+        coVerify { debtorDao.delete(tenantId, debtorId) }
+        assertEquals("DEBTOR_DELETE", queued.captured.mutationType)
+    }
+
+    @Test
+    fun `past payments come back with their dates and are counted once`() = runTest {
+        coEvery { syncApiService.snapshot() } returns Response.success(
+            SnapshotResponse(
+                tenant_id = tenantId, sync_rev = 1L, server_time = "2026-10-03T00:00:00Z", ist_today = "2026-10-03",
+                items = emptyList(),
+                debtors = listOf(DebtorSnapshotDto(id = debtorId, name = "Sharma Ji", route_seq = 1, balance_paise = 3000L)),
+                entries = emptyList(),
+                payments = listOf(
+                    PaymentSnapshotDto(
+                        id = "p1", debtor_id = debtorId, amount_paise = 5000L, status = "POSTED", method = "CASH",
+                        posted_at = "1970-01-02T00:00:00.123456Z"
+                    )
+                )
+            )
+        )
+
+        syncEngine.performSnapshot(tenantId).getOrThrow()
+
+        // Owes 30.00 after paying 50.00, so 80.00 before that payment
+        coVerify { debtorDao.upsertAll(match { it.single().balancePaise == 8000L }) }
+        coVerify { paymentDao.upsertAll(match { it.single().postedAt == 86_400_000L && it.single().amountPaise == 5000L }) }
     }
 }

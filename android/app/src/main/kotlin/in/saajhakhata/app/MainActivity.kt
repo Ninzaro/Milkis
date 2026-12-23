@@ -1,6 +1,9 @@
 package `in`.saajhakhata.app
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import `in`.saajhakhata.app.auth.AuthScreen
 import `in`.saajhakhata.app.auth.AuthViewModel
@@ -29,6 +34,7 @@ import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
 import `in`.saajhakhata.app.demo.DemoDataSeeder
 import `in`.saajhakhata.app.household.HouseholdShell
 import `in`.saajhakhata.app.network.ApiClient
+import `in`.saajhakhata.app.notify.SaajhaKhataNotificationManager
 import `in`.saajhakhata.app.role.RoleSwitcherBottomSheet
 import `in`.saajhakhata.app.security.DeviceLockGate
 import `in`.saajhakhata.app.session.SessionData
@@ -113,9 +119,8 @@ fun SaajhaKhataApp(
                                 onVerificationCompleted = { idToken ->
                                     authViewModel.verifyFirebaseToken(idToken)
                                 },
-                                onVerificationFailed = { _ ->
-                                    // Gracefully fallback to direct backend OTP
-                                    authViewModel.sendOtp()
+                                onVerificationFailed = { error ->
+                                    authViewModel.onAuthError(error)
                                 }
                             )
                         } else {
@@ -149,9 +154,8 @@ fun SaajhaKhataApp(
                             onSuccess = { idToken ->
                                 authViewModel.verifyFirebaseToken(idToken)
                             },
-                            onError = { _ ->
-                                // Fallback to direct backend verification
-                                authViewModel.verifyOtp()
+                            onError = { error ->
+                                authViewModel.onAuthError(error)
                             }
                         )
                     },
@@ -180,6 +184,9 @@ fun SaajhaKhataApp(
             }
         }
     } else {
+        val context = LocalContext.current
+        NotificationSetup(tenantId = sessionData.activeTenantId)
+
         val isVendor = sessionData.activeRole == "OWNER" || sessionData.activeRole == "HELPER"
 
         if (isVendor) {
@@ -188,6 +195,7 @@ fun SaajhaKhataApp(
                 onOpenRoleSwitcher = { showRoleSwitcher = true },
                 onLogout = {
                     scope.launch {
+                        SaajhaKhataNotificationManager.forgetDevice(context)
                         authViewModel.backToPhoneInput()
                         sessionManager.clearSession()
                     }
@@ -200,6 +208,7 @@ fun SaajhaKhataApp(
                 onOpenRoleSwitcher = { showRoleSwitcher = true },
                 onLogout = {
                     scope.launch {
+                        SaajhaKhataNotificationManager.forgetDevice(context)
                         authViewModel.backToPhoneInput()
                         sessionManager.clearSession()
                     }
@@ -223,5 +232,22 @@ fun SaajhaKhataApp(
                 onDismiss = { showRoleSwitcher = false }
             )
         }
+    }
+}
+
+/** Asks to show notifications (Android 13 and later) and tells the server where to send them. */
+@Composable
+private fun NotificationSetup(tenantId: String?) {
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    LaunchedEffect(tenantId) {
+        if (tenantId.isNullOrBlank() || tenantId == DemoDataSeeder.DEMO_TENANT_ID) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        SaajhaKhataNotificationManager.registerDevice(context)
     }
 }

@@ -72,9 +72,7 @@ import `in`.saajhakhata.app.R
 import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import `in`.saajhakhata.app.data.local.entity.ItemEntity
-import `in`.saajhakhata.app.network.ApiClient
 import `in`.saajhakhata.app.session.SessionData
-import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.sync.SyncEngine
 import `in`.saajhakhata.app.sync.SyncWorker
 import `in`.saajhakhata.app.util.MoneyMath
@@ -107,8 +105,6 @@ fun VendorOrderScreen(
     val context = LocalContext.current
     val db = remember { SaajhaKhataDatabase.getInstance(context) }
     val syncEngine = remember { SyncEngine.getInstance(context) }
-    val sessionManager = remember { SessionManager.getInstance(context) }
-    val debtorApi = remember { ApiClient.createDebtorApiService(sessionManager) }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -309,16 +305,18 @@ fun VendorOrderScreen(
                                                 }
 
                                                 // Delete customer button with confirmation
-                                                IconButton(
-                                                    onClick = { customerToDelete = debtor },
-                                                    modifier = Modifier.size(36.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Delete,
-                                                        contentDescription = stringResource(R.string.dialog_delete_customer_title),
-                                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
+                                                if (sessionData.activeRole == "OWNER") {
+                                                    IconButton(
+                                                        onClick = { customerToDelete = debtor },
+                                                        modifier = Modifier.size(36.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Delete,
+                                                            contentDescription = stringResource(R.string.dialog_delete_customer_title),
+                                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -377,16 +375,18 @@ fun VendorOrderScreen(
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         // Delete customer button
-                                        IconButton(
-                                            onClick = { customerToDelete = customer },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = stringResource(R.string.dialog_delete_customer_title),
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(20.dp)
-                                            )
+                                        if (sessionData.activeRole == "OWNER") {
+                                            IconButton(
+                                                onClick = { customerToDelete = customer },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = stringResource(R.string.dialog_delete_customer_title),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
                                         }
 
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -931,36 +931,14 @@ fun VendorOrderScreen(
                         val debtorId = target.id
                         customerToDelete = null
                         scope.launch {
-                            try {
-                                // 1. Restore stock for all unvoided entries for this customer
-                                val liveEntries = db.ledgerEntryDao().getLiveByDebtor(tenantId, debtorId)
-                                for (entry in liveEntries) {
-                                    val item = db.itemDao().findById(tenantId, entry.itemId)
-                                    if (item != null && item.stockQtyMilli != null) {
-                                        val restoredStock = item.stockQtyMilli + entry.qtyMilli
-                                        db.itemDao().updateStock(tenantId, item.id, restoredStock)
-                                    }
-                                }
-                                // 2. Void all entries
-                                db.ledgerEntryDao().voidAllForDebtor(tenantId, debtorId)
-                                // 3. Delete customer locally and remotely
-                                db.debtorDao().delete(tenantId, debtorId)
-                                db.syncMutationDao().deleteForDebtor(tenantId, debtorId)
-                                val res = debtorApi.deleteDebtor(debtorId)
-                                if (res.isSuccessful) {
-                                    Log.d("VendorOrderScreen", "Debtor deleted on remote backend: $debtorId")
-                                }
-                                SyncWorker.enqueueExpedited(context)
-                                if (selectedCustomer?.id == debtorId) {
-                                    selectedCustomer = null
-                                    selectedItemIds = emptySet()
-                                    quantityInputs.clear()
-                                }
-                                snackbarHostState.showSnackbar("Customer deleted successfully")
-                            } catch (e: Exception) {
-                                Log.e("VendorOrderScreen", "Error deleting debtor", e)
-                                snackbarHostState.showSnackbar("Customer deleted locally")
+                            syncEngine.deleteDebtorOptimistic(tenantId, debtorId)
+                            SyncWorker.enqueueExpedited(context)
+                            if (selectedCustomer?.id == debtorId) {
+                                selectedCustomer = null
+                                selectedItemIds = emptySet()
+                                quantityInputs.clear()
                             }
+                            snackbarHostState.showSnackbar("Customer deleted")
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
