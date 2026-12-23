@@ -1,6 +1,7 @@
 package `in`.saajhakhata.persist.config
 
 import java.sql.Array
+import org.postgresql.util.PGobject
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.convert.converter.Converter
@@ -31,6 +32,11 @@ object ListToPgArrayConverter : Converter<List<String>, kotlin.Array<String>> {
     }
 }
 
+@ReadingConverter
+object PgJsonToStringConverter : Converter<PGobject, String> {
+    override fun convert(source: PGobject): String? = source.value
+}
+
 @Configuration
 @EnableJdbcRepositories(
     basePackages = ["in.saajhakhata.persist.repository"],
@@ -41,7 +47,8 @@ class PersistJdbcConfig : AbstractJdbcConfiguration() {
 
     override fun userConverters(): List<Any> = listOf(
         PgArrayToListConverter,
-        ListToPgArrayConverter
+        ListToPgArrayConverter,
+        PgJsonToStringConverter
     )
 }
 
