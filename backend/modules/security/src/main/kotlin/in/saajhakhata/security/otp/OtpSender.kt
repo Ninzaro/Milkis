@@ -29,16 +29,21 @@ class MockOtpSender : OtpSender {
     }
 }
 
+/**
+ * Firebase sends and checks the code between the phone and Google. The phone then exchanges its
+ * Firebase token at /v1/auth/firebase/verify, so this server never sends a code of its own.
+ */
 @Component
 @ConditionalOnProperty(name = ["saajhakhata.auth.otp-provider"], havingValue = "firebase")
-class FirebaseOtpSender : OtpSender {
-    private val logger = LoggerFactory.getLogger(FirebaseOtpSender::class.java)
+class FirebaseOtpSender(firebaseTokenVerifier: FirebaseTokenVerifier) : OtpSender {
 
-    override fun sendOtp(phone: String, otp: String): Boolean {
-        // Bootstrap implementation using Firebase Phone Auth / Cloud Functions
-        logger.info("Firebase OTP dispatch triggered for phone ending in {}", phone.takeLast(4))
-        return true
+    init {
+        check(firebaseTokenVerifier.isConfigured()) {
+            "OTP provider is firebase, but no service account key was found. Set GOOGLE_APPLICATION_CREDENTIALS to its path."
+        }
     }
+
+    override fun sendOtp(phone: String, otp: String): Boolean = false
 }
 
 @Component
@@ -47,8 +52,7 @@ class Msg91OtpSender : OtpSender {
     private val logger = LoggerFactory.getLogger(Msg91OtpSender::class.java)
 
     override fun sendOtp(phone: String, otp: String): Boolean {
-        // Target production implementation using MSG91 DLT Flow
-        logger.info("MSG91 DLT OTP dispatch triggered for phone ending in {}", phone.takeLast(4))
-        return true
+        logger.error("OTP not sent: MSG91 is not implemented yet")
+        return false
     }
 }

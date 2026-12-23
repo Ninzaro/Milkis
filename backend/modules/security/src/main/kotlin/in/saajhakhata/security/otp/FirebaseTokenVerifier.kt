@@ -100,7 +100,7 @@ class FirebaseTokenVerifier(
             FirebaseIdentity(
                 uid = decodedToken.uid,
                 phone = phone,
-                email = decodedToken.email,
+                email = decodedToken.email?.takeIf { decodedToken.isEmailVerified },
                 name = decodedToken.name
             )
         } catch (e: Exception) {

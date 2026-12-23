@@ -30,6 +30,9 @@ class DeviceController(
         val userId = ctx.user.userId
         val now = Instant.now()
 
+        // One phone belongs to whoever is logged in now, or the last user's notifications would keep arriving
+        tokenRepository.deleteByFcmToken(req.fcm_token)
+
         val existing = tokenRepository.findByUserIdAndDeviceId(userId, req.device_id)
         if (existing != null) {
             tokenRepository.save(

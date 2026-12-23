@@ -1,10 +1,17 @@
 package `in`.saajhakhata.api.notify
 
+import com.google.firebase.messaging.AndroidConfig
+import com.google.firebase.messaging.AndroidNotification
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingException
+import com.google.firebase.messaging.Message
+import com.google.firebase.messaging.MessagingErrorCode
+import com.google.firebase.messaging.Notification
 import `in`.saajhakhata.persist.repository.DebtorRepository
 import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.UserDeviceTokenRepository
+import `in`.saajhakhata.security.otp.FirebaseTokenVerifier
 import org.slf4j.LoggerFactory
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -17,24 +24,52 @@ data class PushMessage(
 )
 
 interface FcmClient {
+    /** False when the server has no Firebase key, so callers can skip the work. */
+    val enabled: Boolean get() = true
+
     fun send(message: PushMessage): Boolean
 }
 
 @Component
-class LoggingFcmClient : FcmClient {
-    private val log = LoggerFactory.getLogger(LoggingFcmClient::class.java)
-    private val _sentMessages = mutableListOf<PushMessage>()
-    val sentMessages: List<PushMessage> get() = _sentMessages
+class FirebaseFcmClient(
+    private val firebase: FirebaseTokenVerifier,
+    private val tokenRepository: UserDeviceTokenRepository
+) : FcmClient {
+    private val log = LoggerFactory.getLogger(FirebaseFcmClient::class.java)
+
+    override val enabled: Boolean by lazy { firebase.isConfigured() }
 
     override fun send(message: PushMessage): Boolean {
-        _sentMessages.add(message)
-        // Log info with title and type without logging phone numbers or private tokens (§17)
-        log.info("FCM push dispatched: title='{}', type='{}'", message.title, message.data["type"])
-        return true
-    }
-
-    fun clear() {
-        _sentMessages.clear()
+        if (!enabled) return false
+        val type = message.data["type"]
+        // Same ids as the channels created by the Android app
+        val channel = when (type) {
+            "ACTUALS_PENDING_CONFIRM" -> "sk_confirmations"
+            "PAYMENT_POSTED", "MONTHLY_STATEMENT" -> "sk_payments"
+            else -> "sk_alerts"
+        }
+        return try {
+            FirebaseMessaging.getInstance().send(
+                Message.builder()
+                    .setToken(message.targetToken)
+                    .setNotification(Notification.builder().setTitle(message.title).setBody(message.body).build())
+                    .putAllData(message.data)
+                    .setAndroidConfig(
+                        AndroidConfig.builder()
+                            .setPriority(AndroidConfig.Priority.HIGH)
+                            .setNotification(AndroidNotification.builder().setChannelId(channel).build())
+                            .build()
+                    )
+                    .build()
+            )
+            true
+        } catch (e: FirebaseMessagingException) {
+            // The app was removed or its token replaced
+            if (e.messagingErrorCode == MessagingErrorCode.UNREGISTERED) tokenRepository.deleteByFcmToken(message.targetToken)
+            // Log the type only: never names, phone numbers or tokens (§17)
+            log.warn("Push of type {} not sent: {}", type, e.messagingErrorCode)
+            false
+        }
     }
 }
 
@@ -64,7 +99,8 @@ class PushNotificationService(
         val tokens = tokenRepository.findAllByUserId(userId)
         if (tokens.isEmpty()) return false
 
-        for (t in tokens) {
+        // False when nothing went out, so the caller can use WhatsApp instead
+        val sent = tokens.count { t ->
             fcmClient.send(
                 PushMessage(
                     targetToken = t.fcmToken,
@@ -79,7 +115,7 @@ class PushNotificationService(
                 )
             )
         }
-        return true
+        return sent > 0
     }
 
     /**
@@ -145,6 +181,29 @@ class PushNotificationService(
     }
 
     /**
+     * Helper cancels a delivery (§16): the owner is always told.
+     */
+    fun sendHelperVoidAlert(tenantId: UUID, debtorName: String, qtyFormatted: String, serviceDate: String) {
+        val ownerUserIds = membershipRepository.findAllByTenantIdAndRole(tenantId, "OWNER").mapNotNull { it.userId }
+        if (ownerUserIds.isEmpty()) return
+
+        for (t in tokenRepository.findAllByUserIdIn(ownerUserIds)) {
+            fcmClient.send(
+                PushMessage(
+                    targetToken = t.fcmToken,
+                    title = "सहायक ने डिलीवरी रद्द की",
+                    body = "$debtorName की $serviceDate की डिलीवरी ($qtyFormatted) रद्द की गई।",
+                    data = mapOf(
+                        "type" to "HELPER_ENTRY_VOIDED",
+                        "tenant_id" to tenantId.toString(),
+                        "service_date" to serviceDate
+                    )
+                )
+            )
+        }
+    }
+
+    /**
      * Payment POSTED receipt (§16):
      * Household receives FCM receipt (or WA if no token).
      */
@@ -160,7 +219,8 @@ class PushNotificationService(
         val tokens = tokenRepository.findAllByUserId(userId)
         if (tokens.isEmpty()) return false
 
-        for (t in tokens) {
+        // False when nothing went out, so the caller can use WhatsApp instead
+        val sent = tokens.count { t ->
             fcmClient.send(
                 PushMessage(
                     targetToken = t.fcmToken,
@@ -174,7 +234,7 @@ class PushNotificationService(
                 )
             )
         }
-        return true
+        return sent > 0
     }
 
     /**

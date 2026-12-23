@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import `in`.saajhakhata.api.debtor.DebtorService
+import `in`.saajhakhata.api.notify.SyncNotifier
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.domain.money.MoneyMath
 import `in`.saajhakhata.persist.entity.DebtorEntity
@@ -32,6 +33,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.security.MessageDigest
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -50,6 +52,7 @@ class SyncService(
     private val paymentRepository: PaymentRepository,
     private val membershipRepository: MembershipRepository,
     private val debtorService: DebtorService,
+    private val syncNotifier: SyncNotifier,
     private val objectMapper: ObjectMapper,
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private val transactionManager: PlatformTransactionManager? = null,
@@ -82,6 +85,8 @@ class SyncService(
             }
             result
         }
+
+        syncNotifier.afterPush(tenantId, user, userRole, mutations, results)
 
         val tenant = tenantRepository.findById(tenantId).orElseThrow()
 
@@ -161,7 +166,9 @@ class SyncService(
                     "PAYMENT_CASH" -> processPaymentCash(
                         tenantId, user, userRole, mutation, nowInstant
                     )
+                    "ENTRY_VOID" -> processEntryVoid(tenantId, user, userRole, mutation, nowInstant, todayIst)
                     "DEBTOR_CREATE" -> processDebtorCreate(tenantId, userRole, mutation)
+                    "DEBTOR_DELETE" -> processDebtorDelete(tenantId, user, userRole, mutation)
                     else -> {
                         mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
                         MutationResult(
@@ -224,6 +231,67 @@ class SyncService(
         )
         mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", debtor.id)
         return MutationResult(client_uuid = mutation.client_uuid, result = "APPLIED", server_id = debtor.id)
+    }
+
+    /** Already gone counts as done, so a repeated delete is not an error. */
+    private fun processDebtorDelete(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto
+    ): MutationResult {
+        if (userRole != "OWNER") {
+            return reject(tenantId, mutation, "FORBIDDEN", "Only OWNER can delete a household")
+        }
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, DebtorDeletePayload::class.java)
+        } catch (e: Exception) {
+            return reject(tenantId, mutation, "INVALID_PAYLOAD", "Failed to parse DebtorDeletePayload")
+        }
+
+        debtorService.delete(tenantId, payload.debtor_id, user.userId)
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", payload.debtor_id)
+        return MutationResult(client_uuid = mutation.client_uuid, result = "APPLIED", server_id = payload.debtor_id)
+    }
+
+    /** Cancels a delivery. A helper may cancel only their own, on the same day, before it is confirmed (§8). */
+    private fun processEntryVoid(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant,
+        todayIst: LocalDate
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, EntryVoidPayload::class.java)
+        } catch (e: Exception) {
+            return reject(tenantId, mutation, "INVALID_PAYLOAD", "Failed to parse EntryVoidPayload")
+        }
+
+        val entry = ledgerEntryRepository.findByTenantIdAndId(tenantId, payload.entry_id)
+            ?: ledgerEntryRepository.findByTenantIdAndClientUuidAndServiceDate(tenantId, payload.entry_id, payload.service_date)
+            ?: return reject(tenantId, mutation, "ENTRY_NOT_FOUND", "Entry ${payload.entry_id} not found")
+
+        val allowed = userRole == "OWNER" || (
+            userRole == "HELPER" && entry.recorderUserId == user.userId &&
+                entry.confirmState == "PENDING_CONFIRM" && entry.serviceDate == todayIst
+            )
+        if (!allowed) {
+            return reject(tenantId, mutation, "FORBIDDEN", "Not allowed to cancel this entry")
+        }
+
+        if (entry.confirmState !in setOf("VOIDED", "SUPERSEDED")) {
+            val voided = entry.copy(confirmState = "VOIDED", rowVersion = entry.rowVersion + 1, updatedAt = nowInstant)
+            ledgerEntryRepository.save(voided)
+            val rev = tenantRepository.incrementSyncRev(tenantId)
+            insertSyncEventSafe(tenantId, rev, entry.debtorId, "DEBTOR", "VOID_ENTRY", entry.id, voided, nowInstant)
+        }
+
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", entry.id)
+        return MutationResult(
+            client_uuid = mutation.client_uuid, result = "APPLIED", server_id = entry.id, confirm_state = "VOIDED"
+        )
     }
 
     /** One order per household, item and day: a new quantity replaces the earlier one. */
@@ -931,21 +999,26 @@ class SyncService(
             )
         }
 
+        // A day ahead, because a phone's clock can run fast
+        val paymentsFrom = since62Days.atStartOfDay(istZone).toInstant()
+        val paymentsTo = nowInstant.plus(Duration.ofDays(1))
         val payments = if (userRole == "HOUSEHOLD") {
             if (ownDebtorId != null) {
-                paymentRepository.findByTenantIdAndDebtorId(tenantId, ownDebtorId)
+                paymentRepository.findDebtorPaymentsBetween(tenantId, ownDebtorId, paymentsFrom, paymentsTo)
             } else {
                 emptyList()
             }
         } else {
-            emptyList()
+            paymentRepository.findTenantPaymentsBetween(tenantId, paymentsFrom, paymentsTo)
         }.map {
             PaymentSnapshotDto(
                 id = it.id,
                 debtor_id = it.debtorId,
                 amount_paise = it.amountPaise,
                 status = it.status,
-                method = it.method
+                method = it.method,
+                note = it.note,
+                posted_at = it.postedAt
             )
         }
 

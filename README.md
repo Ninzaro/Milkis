@@ -39,6 +39,8 @@ export SAAJHAKHATA_OTP_PROVIDER=mock   # local only; sends no SMS
 
 On Windows PowerShell, use `$env:SAAJHAKHATA_JWT_SECRET = "<at least 32 random characters>"` and `$env:SAAJHAKHATA_OTP_PROVIDER = "mock"`.
 
+For real logins, set `SAAJHAKHATA_OTP_PROVIDER=firebase` and `GOOGLE_APPLICATION_CREDENTIALS` to the path of the Firebase service account key. Firebase then sends the login codes, and push notifications use the same key. Keep the key outside the repository.
+
 Webhooks reject every call until `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `RAZORPAY_WEBHOOK_SECRET` are set.
 
 The API health check is available at `http://localhost:8080/actuator/health` (or `/health`).

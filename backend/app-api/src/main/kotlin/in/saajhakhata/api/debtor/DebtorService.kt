@@ -2,7 +2,9 @@ package `in`.saajhakhata.api.debtor
 
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.entity.DebtorEntity
+import `in`.saajhakhata.persist.repository.AuditEventRepository
 import `in`.saajhakhata.persist.repository.DebtorRepository
+import `in`.saajhakhata.persist.repository.LedgerEntryRepository
 import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.SyncEventRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
@@ -26,6 +28,8 @@ class DebtorService(
     private val membershipRepository: MembershipRepository,
     private val tenantRepository: TenantRepository,
     private val syncEventRepository: SyncEventRepository,
+    private val ledgerEntryRepository: LedgerEntryRepository,
+    private val auditEventRepository: AuditEventRepository,
     private val planGuard: PlanGuard
 ) {
 
@@ -96,6 +100,38 @@ class DebtorService(
         )
         announce(tenantId, debtor.id, now)
         return debtor
+    }
+
+    /**
+     * Removes a household and stops billing its deliveries, as the phone does. False if it does not exist.
+     */
+    fun delete(tenantId: UUID, debtorId: UUID, ownerUserId: UUID): Boolean {
+        val debtor = debtorRepository.findByTenantIdAndId(tenantId, debtorId) ?: return false
+        val now = Instant.now()
+        val voided = ledgerEntryRepository.voidAllForDebtor(tenantId, debtorId, now)
+        debtorRepository.deleteById(debtor.id)
+        syncEventRepository.insertSyncEvent(
+            tenantId = tenantId,
+            rev = tenantRepository.incrementSyncRev(tenantId),
+            debtorId = debtorId,
+            visibility = "DEBTOR",
+            op = "DELETE_DEBTOR",
+            rowPk = debtorId,
+            payload = """{"id":"$debtorId"}""",
+            createdAt = now
+        )
+        auditEventRepository.insert(
+            id = UuidV7.newId(),
+            tenantId = tenantId,
+            actorUserId = ownerUserId,
+            actorRole = "OWNER",
+            action = "DEBTOR_DELETE",
+            entityType = "DEBTOR",
+            entityId = debtorId,
+            details = """{"voided_entries":$voided}""",
+            createdAt = now
+        )
+        return true
     }
 
     /**

@@ -332,6 +332,18 @@ interface LedgerEntryRepository : CrudRepository<LedgerEntryEntity, UUID> {
     @Modifying
     @Query("""
         UPDATE ledger_entry
+        SET confirm_state = 'VOIDED',
+            row_version = row_version + 1,
+            updated_at = :updatedAt
+        WHERE tenant_id = :tenantId
+          AND debtor_id = :debtorId
+          AND confirm_state NOT IN ('VOIDED', 'SUPERSEDED')
+    """)
+    fun voidAllForDebtor(tenantId: UUID, debtorId: UUID, updatedAt: Instant): Int
+
+    @Modifying
+    @Query("""
+        UPDATE ledger_entry
         SET confirm_state = 'AUTO_CONFIRMED',
             confirmed_via = 'AUTO',
             row_version = row_version + 1,
@@ -787,6 +799,10 @@ interface UserDeviceTokenRepository : CrudRepository<UserDeviceTokenEntity, UUID
     @Modifying
     @Query("DELETE FROM user_device_token WHERE user_id = :userId AND device_id = :deviceId")
     fun deleteByUserIdAndDeviceId(userId: UUID, deviceId: String): Int
+
+    @Modifying
+    @Query("DELETE FROM user_device_token WHERE fcm_token = :fcmToken")
+    fun deleteByFcmToken(fcmToken: String): Int
 }
 
 

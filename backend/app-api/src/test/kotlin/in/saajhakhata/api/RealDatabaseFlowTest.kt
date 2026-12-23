@@ -2,6 +2,7 @@ package `in`.saajhakhata.api
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import `in`.saajhakhata.api.notify.RecordingFcmClient
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.entity.PaymentEntity
 import `in`.saajhakhata.persist.repository.DebtorRepository
@@ -11,6 +12,7 @@ import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.PaymentRepository
 import `in`.saajhakhata.persist.repository.SubscriptionRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
+import `in`.saajhakhata.persist.repository.UserDeviceTokenRepository
 import `in`.saajhakhata.security.otp.MockOtpSender
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -26,6 +28,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Primary
 import org.springframework.http.MediaType
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -63,7 +68,16 @@ class RealDatabaseFlowTest {
         }
     }
 
+    @TestConfiguration
+    class Notifications {
+        @Bean
+        @Primary
+        fun recordingFcmClient() = RecordingFcmClient()
+    }
+
     @Autowired private lateinit var mvc: MockMvc
+    @Autowired private lateinit var fcm: RecordingFcmClient
+    @Autowired private lateinit var deviceTokens: UserDeviceTokenRepository
     @Autowired private lateinit var json: ObjectMapper
     @Autowired private lateinit var otpSender: MockOtpSender
     @Autowired private lateinit var tenants: TenantRepository
@@ -189,6 +203,9 @@ class RealDatabaseFlowTest {
         val debtor = call(get("/v1/sync/snapshot"), ownerToken)["debtors"].single()
         assertThat(debtor["balance_paise"].asLong()).isEqualTo(4000)
         assertThat(debtor["phone"].asText()).isEqualTo(homePhone)
+        val oldPayment = call(get("/v1/sync/snapshot"), ownerToken)["payments"].single()
+        assertThat(oldPayment["amount_paise"].asLong()).isEqualTo(5000)
+        assertThat(Instant.parse(oldPayment["posted_at"].asText())).isBefore(Instant.now())
 
         // The household logs in and sees its own page
         val household = login(homePhone)
@@ -197,6 +214,91 @@ class RealDatabaseFlowTest {
         assertThat(page["entries"].single()["amount_paise"].asLong()).isEqualTo(9000)
         assertThat(page["payments"].single()["amount_paise"].asLong()).isEqualTo(5000)
         assertThat(page["debtors"].single()["balance_paise"].asLong()).isEqualTo(4000)
+    }
+
+    private fun cancel(entryId: Any, id: UUID = UuidV7.newId()) = mutation(
+        "ENTRY_VOID", mapOf("debtor_id" to debtorId, "entry_id" to entryId, "service_date" to today), id, today
+    )
+
+    private fun helperToken(): String {
+        val phone = nextPhone()
+        memberships.insert(UuidV7.newId(), tenantId, null, phone, "HELPER", "ACTIVE", Instant.now(), Instant.now())
+        return login(phone)["access_token"].asText()
+    }
+
+    private fun due() = call(get("/v1/sync/snapshot"), ownerToken)["debtors"].single()["balance_paise"].asLong()
+
+    @Test
+    fun `a cancelled delivery leaves the bill, even after the home confirmed it`() {
+        // Recorded and cancelled before the first sync: the phone knows the entry only by its own id
+        val first = milk(1500)
+        assertThat(push(newHome(), first, cancel(first["client_uuid"]!!)).map { it["result"].asText() }).containsOnly("APPLIED")
+        assertThat(due()).isEqualTo(0)
+
+        val entryId = push(milk(2000)).single()["server_id"].asText()
+        val household = login(homePhone)["access_token"].asText()
+        push(mutation("ENTRY_CONFIRM", mapOf("entry_id" to entryId)), token = household)
+        assertThat(due()).isEqualTo(12000)
+
+        // Neither a helper nor the home itself may cancel it
+        for (token in listOf(helperToken(), household)) {
+            assertThat(push(cancel(entryId), token = token).single()["error_code"].asText()).isEqualTo("FORBIDDEN")
+        }
+        assertThat(due()).isEqualTo(12000)
+
+        val before = tenants.findById(tenantId).get().syncRev
+        assertThat(push(cancel(entryId)).single()["confirm_state"].asText()).isEqualTo("VOIDED")
+        assertThat(due()).isEqualTo(0)
+        val event = call(get("/v1/sync/pull?since_rev=$before"), household)["events"].single()
+        assertThat(event["op"].asText()).isEqualTo("VOID_ENTRY")
+        assertThat(event["row_pk"].asText()).isEqualTo(entryId)
+    }
+
+    @Test
+    fun `a home deleted offline is gone everywhere and its number can be used again`() {
+        push(newHome(), milk(1500))
+        fun delete() = mutation("DEBTOR_DELETE", mapOf("debtor_id" to debtorId))
+        assertThat(push(delete(), token = helperToken()).single()["error_code"].asText()).isEqualTo("FORBIDDEN")
+
+        val before = tenants.findById(tenantId).get().syncRev
+        assertThat(push(delete()).single()["result"].asText()).isEqualTo("APPLIED")
+        assertThat(push(delete()).single()["result"].asText()).isEqualTo("APPLIED")
+
+        val events = call(get("/v1/sync/pull?since_rev=$before"), ownerToken)["events"]
+        assertThat(events.single()["op"].asText()).isEqualTo("DELETE_DEBTOR")
+        val snapshot = call(get("/v1/sync/snapshot"), ownerToken)
+        assertThat(snapshot["debtors"]).isEmpty()
+        assertThat(snapshot["entries"].map { it["confirm_state"].asText() }).containsOnly("VOIDED")
+
+        assertThat(push(newHome(id = UuidV7.newId())).single()["result"].asText()).isEqualTo("APPLIED")
+    }
+
+    @Test
+    fun `the right person is notified about deliveries, disputes and cash`() {
+        push(newHome())
+        val household = login(homePhone)["access_token"].asText()
+        val run = UUID.randomUUID()
+        for ((token, name) in listOf(ownerToken to "owner", household to "home")) {
+            call(post("/v1/devices/fcm-token"), token, mapOf("device_id" to "$name-$run", "fcm_token" to "$name-$run"))
+        }
+        fun expectPush(to: String, type: String, text: String) {
+            val found = generateSequence { Thread.sleep(50) }.take(100).firstNotNullOfOrNull {
+                fcm.sentMessages.firstOrNull { it.targetToken == "$to-$run" && it.data["type"] == type }
+            }
+            assertThat(found?.body).describedAs(type).contains(text)
+        }
+
+        val entryId = push(milk(1500)).single()["server_id"].asText()
+        expectPush("home", "ACTUALS_PENDING_CONFIRM", "1.5 L")
+        push(mutation("ENTRY_DISPUTE", mapOf("entry_id" to entryId, "reason" to "1 L only")), token = household)
+        expectPush("owner", "DISPUTE_RAISED", "1 L only")
+        push(mutation("PAYMENT_CASH", mapOf("debtor_id" to debtorId, "amount_paise" to 5000)), token = helperToken())
+        expectPush("owner", "HELPER_CASH_POSTED", "50.00")
+        expectPush("home", "PAYMENT_POSTED", "50.00")
+
+        // Someone else logs in on the home's phone: its notifications stop
+        call(post("/v1/devices/fcm-token"), ownerToken, mapOf("device_id" to "shared-$run", "fcm_token" to "home-$run"))
+        assertThat(deviceTokens.findAllByUserIdIn(listOf(memberships.findAllByPhone(homePhone).single().userId!!))).isEmpty()
     }
 
     @Test

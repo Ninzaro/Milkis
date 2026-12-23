@@ -171,9 +171,7 @@ class DebtorController(
     fun deleteDebtor(@PathVariable id: UUID): ResponseEntity<Void> {
         roleGuard.requireOwner()
         val ctx = TenantContextHolder.require()
-        val debtor = debtorRepository.findByTenantIdAndId(ctx.tenantId, id)
-            ?: return ResponseEntity.notFound().build()
-        debtorRepository.deleteById(id)
+        if (!debtorService.delete(ctx.tenantId, id, ctx.user.userId)) return ResponseEntity.notFound().build()
         return ResponseEntity.noContent().build()
     }
 

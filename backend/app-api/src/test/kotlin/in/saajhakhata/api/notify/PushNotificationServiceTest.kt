@@ -18,7 +18,7 @@ import java.util.UUID
 
 class PushNotificationServiceTest {
 
-    private val fcmClient = LoggingFcmClient()
+    private val fcmClient = RecordingFcmClient()
     private val tokenRepository = mock(UserDeviceTokenRepository::class.java)
     private val membershipRepository = mock(MembershipRepository::class.java)
     private val debtorRepository = mock(DebtorRepository::class.java)

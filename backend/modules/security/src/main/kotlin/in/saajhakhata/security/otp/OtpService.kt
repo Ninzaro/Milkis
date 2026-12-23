@@ -17,6 +17,7 @@ sealed class OtpStartResult {
     data class RateLimited(val reason: String, val retryAfterSeconds: Int) : OtpStartResult()
     object InvalidPhone : OtpStartResult()
     data class IntegrityRequired(val message: String) : OtpStartResult()
+    object NotSent : OtpStartResult()
 }
 
 sealed class OtpVerifyResult {
@@ -95,7 +96,10 @@ class OtpService(
         storeOtpHash(phone, otpHash, OTP_TTL_SECONDS)
 
         // 4. Dispatch via OtpSender
-        otpSender.sendOtp(phone, otpString)
+        if (!otpSender.sendOtp(phone, otpString)) {
+            removeOtp(phone)
+            return OtpStartResult.NotSent
+        }
 
         return OtpStartResult.Success(retryAfterSeconds = 60)
     }
