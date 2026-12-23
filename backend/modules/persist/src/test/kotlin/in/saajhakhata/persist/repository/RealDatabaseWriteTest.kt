@@ -34,7 +34,7 @@ import org.testcontainers.containers.PostgreSQLContainer
 class RealDatabaseWriteTest {
 
     @Configuration
-    @Import(PersistJdbcConfig::class)
+    @Import(PersistJdbcConfig::class, SyncEventRepository::class)
     class Db {
         @Bean(initMethod = "start", destroyMethod = "stop")
         fun postgres() = PostgreSQLContainer("postgres:16-alpine")
