@@ -2,7 +2,6 @@ package `in`.saajhakhata.api.debtor
 
 import `in`.saajhakhata.api.BaseApiTest
 import `in`.saajhakhata.domain.id.UuidV7
-import `in`.saajhakhata.persist.entity.AuditEventEntity
 import `in`.saajhakhata.persist.entity.DebtorEntity
 import `in`.saajhakhata.persist.entity.DebtorItemEntity
 import `in`.saajhakhata.persist.entity.ItemEntity
@@ -17,9 +16,8 @@ import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.`when`
-import org.mockito.Mockito.verify
+import org.mockito.Mockito.mockingDetails
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
@@ -198,14 +196,14 @@ class DebtorContactsTest : BaseApiTest() {
             .andExpect(jsonPath("$.skipped_count").value(2))
 
         // Verify audit event only logged counts, never phone numbers!
-        val auditCaptor = ArgumentCaptor.forClass(AuditEventEntity::class.java)
-        verify(auditEventRepository).save(auditCaptor.capture())
-        val audit = auditCaptor.value
-        assertThat(audit.action).isEqualTo("CONTACTS_IMPORT")
-        assertThat(audit.details).contains("\"imported_count\":1")
-        assertThat(audit.details).contains("\"skipped_count\":2")
-        assertThat(audit.details).doesNotContain("9876500002")
-        assertThat(audit.details).doesNotContain("9876500001")
+        val audit = mockingDetails(auditEventRepository).invocations.single { it.method.name == "insert" }
+        val action = audit.arguments[4] as String
+        val details = audit.arguments[7] as String
+        assertThat(action).isEqualTo("CONTACTS_IMPORT")
+        assertThat(details).contains("\"imported_count\":1")
+        assertThat(details).contains("\"skipped_count\":2")
+        assertThat(details).doesNotContain("9876500002")
+        assertThat(details).doesNotContain("9876500001")
     }
 
     @Test
