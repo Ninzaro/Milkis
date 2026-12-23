@@ -27,6 +27,14 @@ management:
     health:
       show-details: when_authorized
 
+# No defaults here on purpose: the API must not start without them.
+saajhakhata:
+  auth:
+    otp-provider: ${SAAJHAKHATA_OTP_PROVIDER} # firebase | msg91 | mock (local only)
+  jwt:
+    secret: ${SAAJHAKHATA_JWT_SECRET}
+
+# Webhooks reject every call until their secret is set.
 saajha:
   features:
     upi-collect: false
@@ -34,9 +42,10 @@ saajha:
   whatsapp:
     api-token: ${WHATSAPP_API_TOKEN:}
     phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
-    verify-token: ${WHATSAPP_VERIFY_TOKEN:saajha_verify_token_default}
+    verify-token: ${WHATSAPP_VERIFY_TOKEN:}
+    app-secret: ${WHATSAPP_APP_SECRET:}
   razorpay:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}
-    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:saajha_webhook_secret_default}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
 

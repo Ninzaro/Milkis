@@ -1,12 +1,11 @@
 package `in`.saajhakhata.api.security
 
 import `in`.saajhakhata.api.debtor.CreateDebtorRequest
-import `in`.saajhakhata.api.sync.SyncController
-import `in`.saajhakhata.api.sync.SyncEventDto
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.entity.DebtorEntity
 import `in`.saajhakhata.persist.entity.PlanEntity
 import `in`.saajhakhata.persist.entity.SubscriptionEntity
+import `in`.saajhakhata.persist.entity.SyncEventEntity
 import `in`.saajhakhata.persist.entity.TenantEntity
 import `in`.saajhakhata.persist.repository.AppUserRepository
 import `in`.saajhakhata.persist.repository.DebtorRepository
@@ -14,7 +13,6 @@ import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.PlanRepository
 import `in`.saajhakhata.persist.repository.SubscriptionRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
-import `in`.saajhakhata.security.guard.SecurityRuleException
 import `in`.saajhakhata.security.jwt.JwtService
 import `in`.saajhakhata.security.jwt.RoleClaim
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -22,11 +20,12 @@ import java.time.Instant
 import java.util.Optional
 import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.any
 import org.mockito.BDDMockito.given
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
@@ -50,9 +49,6 @@ class IdorSecurityTest : BaseApiTest() {
 
     @Autowired
     private lateinit var jwtService: JwtService
-
-    @Autowired
-    private lateinit var syncController: SyncController
 
     private val tenantA = UuidV7.newId()
     private val tenantB = UuidV7.newId()
@@ -88,8 +84,6 @@ class IdorSecurityTest : BaseApiTest() {
             phone = "+919876543212",
             roles = listOf(RoleClaim(tenant_id = tenantA.toString(), role = "HOUSEHOLD", debtor_id = ownDebtorId.toString()))
         )
-
-        syncController.clearEvents()
     }
 
     @Test
@@ -235,23 +229,17 @@ class IdorSecurityTest : BaseApiTest() {
 
     @Test
     fun `test 9 - household sync pull event isolation excludes foreign debtor events`() {
-        // Seed events:
-        // 1. TENANT event (catalog rate change, debtor_id null)
-        syncController.seedEvent(
-            SyncEventDto(rev = 1, debtor_id = null, visibility = "TENANT", op = "RATE_CHANGE", payload = "milk 62")
-        )
-        // 2. DEBTOR event for this caller's debtor
-        syncController.seedEvent(
-            SyncEventDto(rev = 2, debtor_id = ownDebtorId, visibility = "DEBTOR", op = "ACTUAL_POSTED", payload = "qty 1500")
-        )
-        // 3. DEBTOR event for a DIFFERENT debtor
-        syncController.seedEvent(
-            SyncEventDto(rev = 3, debtor_id = foreignDebtorId, visibility = "DEBTOR", op = "ACTUAL_POSTED", payload = "qty 2000")
+        // The debtor filter must come from the caller's token, never from the request
+        given(syncEventRepository.pullEventsForHousehold(tenantA, ownDebtorId, 0L, 500)).willReturn(
+            listOf(
+                SyncEventEntity(tenantId = tenantA, rev = 1, debtorId = null, visibility = "TENANT", op = "RATE_CHANGE", rowPk = UuidV7.newId(), payload = "{}", createdAt = Instant.now()),
+                SyncEventEntity(tenantId = tenantA, rev = 2, debtorId = ownDebtorId, visibility = "DEBTOR", op = "ACTUAL_POSTED", rowPk = UuidV7.newId(), payload = "{}", createdAt = Instant.now())
+            )
         )
 
         // Pull events as household
         val mvcResult = mockMvc.perform(
-            get("/v1/sync/pull?since_rev=0")
+            get("/v1/sync/pull?since_rev=0&debtor_id=$foreignDebtorId")
                 .header("Authorization", "Bearer $householdToken")
                 .header("X-Tenant-Id", tenantA.toString())
         ).andExpect(status().isOk)
@@ -266,12 +254,7 @@ class IdorSecurityTest : BaseApiTest() {
         // Must NOT leak foreign debtor ID
         assertThat(content).doesNotContain(foreignDebtorId.toString())
 
-        // Invariant (§24): Writer rejects visibility=TENANT with a debtor in payload
-        assertThatThrownBy {
-            syncController.seedEvent(
-                SyncEventDto(rev = 4, debtor_id = ownDebtorId, visibility = "TENANT", op = "LEAK_TEST", payload = "bad")
-            )
-        }.isInstanceOf(SecurityRuleException::class.java)
+        verify(syncEventRepository, never()).pullEventsForTenant(tenantA, 0L, 500)
     }
 
     @Test

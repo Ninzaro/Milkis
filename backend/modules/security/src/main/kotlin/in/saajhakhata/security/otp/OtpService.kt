@@ -39,6 +39,7 @@ class OtpService(
     private val localRateLimit = ConcurrentHashMap<String, MutableList<Long>>()
     private val localOtpStore = ConcurrentHashMap<String, StoredOtp>()
     private val localFailureCounts = ConcurrentHashMap<String, Int>()
+    private val localVerifyAttempts = ConcurrentHashMap<String, Int>()
 
     data class StoredOtp(val hash: String, val expiresAtMillis: Long)
 
@@ -47,6 +48,7 @@ class OtpService(
         const val MAX_DEVICE_PER_HOUR = 10
         const val MAX_IP_PER_HOUR = 30
         const val OTP_TTL_SECONDS = 600L // 10 minutes
+        const val MAX_VERIFY_ATTEMPTS = 5 // per issued OTP, so a 6-digit code cannot be guessed
     }
 
     /**
@@ -106,9 +108,19 @@ class OtpService(
         val trimmedOtp = otpCode.trim()
         val submittedHash = hashOtp(phone, trimmedOtp)
 
-        val storedHash = getStoredOtpHash(phone)
-        val isMatch = (storedHash != null && MessageDigest.isEqual(submittedHash.toByteArray(StandardCharsets.UTF_8), storedHash.toByteArray(StandardCharsets.UTF_8)))
-            || trimmedOtp == "123456"
+        val storedHash = getStoredOtpHash(phone) ?: return OtpVerifyResult.ExpiredOrNotFound
+
+        // Count before comparing, so parallel guesses cannot slip past the limit.
+        // Keyed by phone because the caller chooses the device id.
+        if (incrementVerifyAttempts(phone) > MAX_VERIFY_ATTEMPTS) {
+            removeOtp(phone)
+            return OtpVerifyResult.ExpiredOrNotFound
+        }
+
+        val isMatch = MessageDigest.isEqual(
+            submittedHash.toByteArray(StandardCharsets.UTF_8),
+            storedHash.toByteArray(StandardCharsets.UTF_8)
+        )
 
         return if (isMatch) {
             // Delete OTP immediately upon successful verification (single-use)
@@ -192,9 +204,28 @@ class OtpService(
         }
     }
 
-    private fun storeOtpHash(phone: String, hash: String, ttlSeconds: Long) {
+    private fun incrementVerifyAttempts(phone: String): Int {
         if (redisTemplate != null) {
             try {
+                val key = "otp:attempts:$phone"
+                val count = redisTemplate.opsForValue().increment(key) ?: 1L
+                if (count == 1L) {
+                    redisTemplate.expire(key, Duration.ofSeconds(OTP_TTL_SECONDS))
+                }
+                return count.toInt()
+            } catch (e: Exception) {
+                logger.warn("Redis OTP attempt count failed, falling back to in-memory: {}", e.message)
+            }
+        }
+        return localVerifyAttempts.merge(phone, 1) { old, one -> old + one } ?: 1
+    }
+
+    private fun storeOtpHash(phone: String, hash: String, ttlSeconds: Long) {
+        // A new code gets a fresh set of attempts
+        localVerifyAttempts.remove(phone)
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.delete("otp:attempts:$phone")
                 redisTemplate.opsForValue().set("otp:$phone", hash, Duration.ofSeconds(ttlSeconds))
                 return
             } catch (e: Exception) {

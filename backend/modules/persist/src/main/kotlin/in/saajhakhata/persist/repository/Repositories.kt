@@ -631,6 +631,8 @@ class SyncEventRepository(
         payload: String,
         createdAt: Instant
     ): Int {
+        // Invariant (§24): TENANT events reach every household, so they must not carry a debtor
+        require(visibility != "TENANT" || debtorId == null) { "TENANT visibility event must not contain a debtor_id" }
         val sql = """
             INSERT INTO sync_event (tenant_id, rev, debtor_id, visibility, op, row_pk, payload, created_at)
             VALUES (:tenantId, :rev, :debtorId, :visibility, :op, :rowPk, :payload::jsonb, :createdAt)

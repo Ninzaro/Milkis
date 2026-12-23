@@ -16,7 +16,7 @@ interface OtpSender {
 }
 
 @Component
-@ConditionalOnProperty(name = ["saajhakhata.auth.otp-provider"], havingValue = "mock", matchIfMissing = true)
+@ConditionalOnProperty(name = ["saajhakhata.auth.otp-provider"], havingValue = "mock")
 class MockOtpSender : OtpSender {
     private val logger = LoggerFactory.getLogger(MockOtpSender::class.java)
     val lastSentOtps = java.util.concurrent.ConcurrentHashMap<String, String>()

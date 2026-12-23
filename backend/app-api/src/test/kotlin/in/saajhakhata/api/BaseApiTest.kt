@@ -25,7 +25,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
         "spring.autoconfigure.exclude=" +
             "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration," +
             "org.springframework.boot.autoconfigure.data.jdbc.JdbcRepositoriesAutoConfiguration," +
-            "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration"
+            "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration",
+        "saajhakhata.jwt.secret=test-only-jwt-secret-at-least-32-bytes-long",
+        "saajhakhata.auth.otp-provider=mock",
+        "saajha.razorpay.webhook-secret=test_razorpay_webhook_secret",
+        "saajha.whatsapp.app-secret=test_whatsapp_app_secret",
+        "saajha.whatsapp.verify-token=test_whatsapp_verify_token"
     ]
 )
 @AutoConfigureMockMvc

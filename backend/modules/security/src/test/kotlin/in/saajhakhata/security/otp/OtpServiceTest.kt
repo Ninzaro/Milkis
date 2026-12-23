@@ -1,6 +1,7 @@
 package `in`.saajhakhata.security.otp
 
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 class OtpServiceTest {
@@ -32,6 +33,34 @@ class OtpServiceTest {
         // 3. Single-use: Subsequent verification of same OTP -> ExpiredOrNotFound
         val reusedVerify = otpService.verifyOtp(phone, sentOtp)
         assertThat(reusedVerify).isEqualTo(OtpVerifyResult.ExpiredOrNotFound)
+    }
+
+    @Test
+    fun `no master code - 123456 is rejected without a matching OTP`() {
+        val phone = "+919876500001"
+        assertThat(otpService.verifyOtp(phone, "123456")).isEqualTo(OtpVerifyResult.ExpiredOrNotFound)
+
+        otpService.startOtp(phone, "device-master", "127.0.0.1")
+        // 123456 can be the real code once in 900,000 runs
+        assumeTrue(mockOtpSender.lastSentOtps[phone] != "123456")
+        assertThat(otpService.verifyOtp(phone, "123456")).isEqualTo(OtpVerifyResult.InvalidOtp)
+    }
+
+    @Test
+    fun `OTP is burned after too many wrong guesses even from different devices`() {
+        val phone = "+919876500002"
+        otpService.startOtp(phone, "device-real", "127.0.0.1")
+        val sentOtp = mockOtpSender.lastSentOtps[phone]!!
+
+        repeat(OtpService.MAX_VERIFY_ATTEMPTS) { i ->
+            assertThat(otpService.verifyOtp(phone, "000000", "attacker-$i")).isEqualTo(OtpVerifyResult.InvalidOtp)
+        }
+        assertThat(otpService.verifyOtp(phone, sentOtp, "device-real")).isEqualTo(OtpVerifyResult.ExpiredOrNotFound)
+
+        // A newly requested code works again
+        otpService.startOtp(phone, "device-real", "127.0.0.1")
+        assertThat(otpService.verifyOtp(phone, mockOtpSender.lastSentOtps[phone]!!, "device-real"))
+            .isEqualTo(OtpVerifyResult.Success)
     }
 
     @Test

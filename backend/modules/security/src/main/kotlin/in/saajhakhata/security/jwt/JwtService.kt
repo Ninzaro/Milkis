@@ -40,11 +40,18 @@ data class AuthenticatedUser(
 
 @Service
 class JwtService(
-    @Value("\${saajhakhata.jwt.secret:default-insecure-secret-key-that-is-at-least-256-bits-long-for-testing-only-1234567890}")
+    @Value("\${saajhakhata.jwt.secret}")
     private val jwtSecretString: String,
     @Autowired(required = false) private val redisTemplate: StringRedisTemplate?
 ) {
     private val logger = LoggerFactory.getLogger(JwtService::class.java)
+
+    init {
+        // Fail at startup, not at the first login
+        require(jwtSecretString.toByteArray(StandardCharsets.UTF_8).size >= 32) {
+            "saajhakhata.jwt.secret (SAAJHAKHATA_JWT_SECRET) must be at least 32 bytes"
+        }
+    }
 
     private val secretKey: SecretKey by lazy {
         Keys.hmacShaKeyFor(jwtSecretString.toByteArray(StandardCharsets.UTF_8))

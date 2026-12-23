@@ -3,6 +3,7 @@ package `in`.saajhakhata.security.jwt
 import `in`.saajhakhata.domain.id.UuidV7
 import java.util.UUID
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
 class JwtServiceTest {
@@ -10,6 +11,12 @@ class JwtServiceTest {
     private val jwtSecret = "this-is-a-very-long-secret-key-that-is-at-least-256-bits-long-for-jwt-signing"
     private val jwtService = JwtService(jwtSecret, null)
     private val refreshTokenService = RefreshTokenService()
+
+    @Test
+    fun `refuses to start with a missing or short secret`() {
+        assertThatThrownBy { JwtService("", null) }.isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { JwtService("too-short", null) }.isInstanceOf(IllegalArgumentException::class.java)
+    }
 
     @Test
     fun `mints and verifies access token with claims`() {

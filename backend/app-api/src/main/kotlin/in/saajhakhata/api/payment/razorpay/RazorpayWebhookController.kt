@@ -36,7 +36,7 @@ class RazorpayWebhookController(
     private val objectMapper: ObjectMapper,
     @Autowired(required = false)
     private val pushNotificationService: PushNotificationService? = null,
-    @Value("\${saajha.razorpay.webhook-secret:saajha_webhook_secret_default}")
+    @Value("\${saajha.razorpay.webhook-secret:}")
     private val webhookSecret: String
 ) {
     private val log = LoggerFactory.getLogger(RazorpayWebhookController::class.java)

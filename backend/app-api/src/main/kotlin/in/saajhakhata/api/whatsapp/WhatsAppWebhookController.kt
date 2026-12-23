@@ -1,6 +1,7 @@
 package `in`.saajhakhata.api.whatsapp
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import `in`.saajhakhata.api.payment.razorpay.RazorpaySignatureVerifier
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.entity.IntentEntity
 import `in`.saajhakhata.persist.entity.SkipWindowEntity
@@ -18,6 +19,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
@@ -36,8 +38,10 @@ class WhatsAppWebhookController(
     private val intentRepository: IntentRepository,
     private val skipWindowRepository: SkipWindowRepository,
     private val objectMapper: ObjectMapper,
-    @Value("\${saajha.whatsapp.verify-token:saajha_verify_token_default}")
-    private val configuredVerifyToken: String
+    @Value("\${saajha.whatsapp.verify-token:}")
+    private val configuredVerifyToken: String,
+    @Value("\${saajha.whatsapp.app-secret:}")
+    private val appSecret: String
 ) {
     private val log = LoggerFactory.getLogger(WhatsAppWebhookController::class.java)
 
@@ -51,7 +55,7 @@ class WhatsAppWebhookController(
         @RequestParam("hub.challenge", required = false) challenge: String?,
         @RequestParam("hub.verify_token", required = false) verifyToken: String?
     ): ResponseEntity<String> {
-        return if (mode == "subscribe" && verifyToken == configuredVerifyToken) {
+        return if (mode == "subscribe" && configuredVerifyToken.isNotBlank() && verifyToken == configuredVerifyToken) {
             log.info("WhatsApp webhook verified successfully")
             ResponseEntity.ok(challenge ?: "")
         } else {
@@ -63,11 +67,26 @@ class WhatsAppWebhookController(
     /**
      * Inbound Messages Intake (§14).
      * Dispatches confirmations, disputes, intents, and skips.
+     *
+     * Meta signs the raw body with the app secret (X-Hub-Signature-256: sha256=<hex>).
+     * Without this check anyone could answer on behalf of any household.
      */
     @PostMapping
     fun handleIncomingMessage(
-        @RequestBody payload: WhatsAppWebhookPayload
+        @RequestHeader("X-Hub-Signature-256", required = false) signature: String?,
+        @RequestBody rawBody: String
     ): ResponseEntity<Map<String, String>> {
+        if (signature == null || !RazorpaySignatureVerifier.verify(rawBody, signature.removePrefix("sha256="), appSecret)) {
+            log.warn("Invalid WhatsApp webhook signature")
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(mapOf("error" to "Invalid signature"))
+        }
+
+        val payload = try {
+            objectMapper.readValue(rawBody, WhatsAppWebhookPayload::class.java)
+        } catch (ex: Exception) {
+            return ResponseEntity.badRequest().body(mapOf("error" to "Malformed payload"))
+        }
+
         for (entry in payload.entry) {
             for (change in entry.changes) {
                 val value = change.value ?: continue
@@ -145,7 +164,7 @@ class WhatsAppWebhookController(
                     emitSyncEvent(tenantId, debtor.id, "UPSERT_INTENT", intent.id, intent, now)
                 }
                 is ParsedInboundIntent.Unparsed -> {
-                    log.info("Unparsed WhatsApp message from {}: '{}'", rawPhone.takeLast(4), parsed.raw)
+                    log.info("Unparsed WhatsApp message from {}", rawPhone.takeLast(4))
                 }
             }
         }

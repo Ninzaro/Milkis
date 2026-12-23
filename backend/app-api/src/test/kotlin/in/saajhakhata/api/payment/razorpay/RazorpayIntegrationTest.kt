@@ -48,7 +48,7 @@ class RazorpayIntegrationTest : BaseApiTest() {
     private val debtorId = UuidV7.newId()
     private val membershipId = UuidV7.newId()
     private val userId = UuidV7.newId()
-    private val webhookSecret = "saajha_webhook_secret_default"
+    private val webhookSecret = "test_razorpay_webhook_secret"
 
     private lateinit var ownerUser: AuthenticatedUser
     private val mockClient = MockRazorpayClient()

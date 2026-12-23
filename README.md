@@ -28,10 +28,18 @@ docker compose -f infra/docker-compose.yml up -d
 
 ### 2. Run Backend Services
 
+The API does not start without a login-signing secret and an OTP provider. Never commit these values.
+
 ```bash
 cd backend
+export SAAJHAKHATA_JWT_SECRET="$(openssl rand -hex 32)"
+export SAAJHAKHATA_OTP_PROVIDER=mock   # local only; sends no SMS
 ./gradlew :app-api:bootRun
 ```
+
+On Windows PowerShell, use `$env:SAAJHAKHATA_JWT_SECRET = "<at least 32 random characters>"` and `$env:SAAJHAKHATA_OTP_PROVIDER = "mock"`.
+
+Webhooks reject every call until `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `RAZORPAY_WEBHOOK_SECRET` are set.
 
 The API health check is available at `http://localhost:8080/actuator/health` (or `/health`).
 
