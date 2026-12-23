@@ -1,5 +1,7 @@
 package `in`.saajhakhata.persist.entity
 
+import com.fasterxml.jackson.databind.PropertyNamingStrategies
+import com.fasterxml.jackson.databind.annotation.JsonNaming
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -83,6 +85,8 @@ data class DebtorItemEntity(
     @Column("updated_at") val updatedAt: Instant
 )
 
+// Sent to the phones as a sync payload, which they read in snake_case
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 @Table("ledger_entry")
 data class LedgerEntryEntity(
     @Id val id: UUID,
@@ -131,6 +135,8 @@ data class SyncEventEntity(
     @Column("created_at") val createdAt: Instant
 )
 
+// Sent to the phones as a sync payload, which they read in snake_case
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 @Table("payment")
 data class PaymentEntity(
     @Id val id: UUID,
@@ -203,6 +209,8 @@ data class AuditEventEntity(
     @Column("created_at") val createdAt: Instant
 )
 
+// Sent to the phones as a sync payload, which they read in snake_case
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 @Table("intent")
 data class IntentEntity(
     @Id val id: UUID,
@@ -216,6 +224,8 @@ data class IntentEntity(
     @Column("updated_at") val updatedAt: Instant
 )
 
+// Sent to the phones as a sync payload, which they read in snake_case
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
 @Table("skip_window")
 data class SkipWindowEntity(
     @Id val id: UUID,
@@ -250,3 +260,7 @@ data class GatewayEventEntity(
     @Column("created_at") val createdAt: Instant
 )
 
+data class DebtorBalance(
+    @Column("debtor_id") val debtorId: UUID,
+    @Column("balance_paise") val balancePaise: Long
+)

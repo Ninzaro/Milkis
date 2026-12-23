@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -45,13 +46,16 @@ class RazorpayWebhookController(
      * Invariant K6 & §16 Household UPI Webhook Handler:
      * - Validates HMAC SHA-256 signature against saajha.razorpay.webhook-secret
      * - Protects against replay with gateway_event deduplication
+     * - Ignores every event that does not mean money was received
      * - NEVER INSERTS a new payment row
      * - Matches existing row by notes.payment_id or gateway_link_id
      * - Updates row status to POSTED, records gateway_payment_id, emits sync event
      */
     @PostMapping("/collect")
+    @Transactional
     fun handleCollectWebhook(
         @RequestHeader("X-Razorpay-Signature", required = false) signature: String?,
+        @RequestHeader("X-Razorpay-Event-Id", required = false) razorpayEventId: String?,
         @RequestBody rawBody: String
     ): ResponseEntity<Map<String, String>> {
         if (signature == null || !RazorpaySignatureVerifier.verify(rawBody, signature, webhookSecret)) {
@@ -66,7 +70,12 @@ class RazorpayWebhookController(
             return ResponseEntity.badRequest().body(mapOf("error" to "Malformed payload"))
         }
 
-        val eventId = payload.payload?.paymentLink?.entity?.id
+        if (payload.event !in RECEIVED_EVENTS) {
+            return ResponseEntity.ok(mapOf("status" to "IGNORED_EVENT"))
+        }
+
+        val eventId = razorpayEventId
+            ?: payload.payload?.paymentLink?.entity?.id
             ?: payload.payload?.payment?.entity?.id
             ?: "evt_${payload.createdAt ?: System.currentTimeMillis()}"
 
@@ -117,6 +126,12 @@ class RazorpayWebhookController(
         if (targetPayment.status == "POSTED") {
             log.info("Payment {} is already POSTED. Skipping update.", targetPayment.id)
             return ResponseEntity.ok(mapOf("status" to "ALREADY_POSTED"))
+        }
+
+        val received = paymentEntity?.amount ?: linkEntity?.amountPaid ?: linkEntity?.amount
+        if (received != null && received < targetPayment.amountPaise) {
+            log.warn("Payment {} not posted: received less than the amount asked for", targetPayment.id)
+            return ResponseEntity.ok(mapOf("status" to "AMOUNT_MISMATCH"))
         }
 
         val now = Instant.now()
@@ -170,8 +185,10 @@ class RazorpayWebhookController(
      * - Invariant: Billing worker NEVER writes to payment table!
      */
     @PostMapping("/billing")
+    @Transactional
     fun handleBillingWebhook(
         @RequestHeader("X-Razorpay-Signature", required = false) signature: String?,
+        @RequestHeader("X-Razorpay-Event-Id", required = false) razorpayEventId: String?,
         @RequestBody rawBody: String
     ): ResponseEntity<Map<String, String>> {
         if (signature == null || !RazorpaySignatureVerifier.verify(rawBody, signature, webhookSecret)) {
@@ -188,8 +205,10 @@ class RazorpayWebhookController(
         val subEntity = payload.payload?.subscription?.entity
         val subId = subEntity?.id ?: "sub_evt_${payload.createdAt ?: System.currentTimeMillis()}"
 
-        // Deduplication
-        val existing = gatewayEventRepository.findByGatewayAndEventId("razorpay", subId + "_" + payload.event)
+        // Deduplication. subscription.charged repeats every month for the same subscription,
+        // so without Razorpay's event id the paid period tells the months apart.
+        val eventId = razorpayEventId ?: "${subId}_${payload.event}_${subEntity?.currentEnd ?: payload.createdAt}"
+        val existing = gatewayEventRepository.findByGatewayAndEventId("razorpay", eventId)
         if (existing != null) {
             return ResponseEntity.ok(mapOf("status" to "IGNORED_DUPLICATE"))
         }
@@ -199,7 +218,7 @@ class RazorpayWebhookController(
                 id = UuidV7.newId(),
                 gateway = "razorpay",
                 eventType = payload.event,
-                eventId = subId + "_" + payload.event,
+                eventId = eventId,
                 payload = rawBody,
                 processedAt = Instant.now(),
                 createdAt = Instant.now()
@@ -231,5 +250,9 @@ class RazorpayWebhookController(
         }
 
         return ResponseEntity.ok(mapOf("status" to "PROCESSED"))
+    }
+
+    private companion object {
+        val RECEIVED_EVENTS = setOf("payment_link.paid", "payment.captured")
     }
 }

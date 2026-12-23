@@ -1,5 +1,6 @@
 package `in`.saajhakhata.api.common
 
+import `in`.saajhakhata.api.debtor.DebtorRefusedException
 import `in`.saajhakhata.security.guard.ForbiddenRoleException
 import `in`.saajhakhata.security.guard.PlanLimitExceededException
 import `in`.saajhakhata.security.guard.SecurityRuleException
@@ -35,6 +36,14 @@ class GlobalExceptionHandler {
     fun handleSubscriptionExpired(ex: SubscriptionExpiredException): ResponseEntity<ApiErrorResponse> {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
             ApiErrorResponse(error = ex.errorCode, message = ex.message ?: "Subscription expired")
+        )
+    }
+
+    @ExceptionHandler(DebtorRefusedException::class)
+    fun handleDebtorRefused(ex: DebtorRefusedException): ResponseEntity<ApiErrorResponse> {
+        val status = if (ex.errorCode == "PHONE_EXISTS") HttpStatus.CONFLICT else HttpStatus.BAD_REQUEST
+        return ResponseEntity.status(status).body(
+            ApiErrorResponse(error = ex.errorCode, message = ex.message ?: "Household refused")
         )
     }
 

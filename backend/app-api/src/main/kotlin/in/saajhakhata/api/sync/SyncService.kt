@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ArrayNode
 import com.fasterxml.jackson.databind.node.ObjectNode
+import `in`.saajhakhata.api.debtor.DebtorService
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.domain.money.MoneyMath
+import `in`.saajhakhata.persist.entity.DebtorEntity
 import `in`.saajhakhata.persist.entity.IntentEntity
 import `in`.saajhakhata.persist.entity.LedgerEntryEntity
 import `in`.saajhakhata.persist.entity.PaymentEntity
@@ -15,13 +17,16 @@ import `in`.saajhakhata.persist.repository.DebtorRepository
 import `in`.saajhakhata.persist.repository.IntentRepository
 import `in`.saajhakhata.persist.repository.ItemRepository
 import `in`.saajhakhata.persist.repository.LedgerEntryRepository
+import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.MutationAckRepository
 import `in`.saajhakhata.api.route.RouteService
 import `in`.saajhakhata.persist.repository.PaymentRepository
 import `in`.saajhakhata.persist.repository.SkipWindowRepository
 import `in`.saajhakhata.persist.repository.SyncEventRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
+import `in`.saajhakhata.security.guard.SecurityRuleException
 import `in`.saajhakhata.security.jwt.AuthenticatedUser
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -43,6 +48,8 @@ class SyncService(
     private val itemRepository: ItemRepository,
     private val debtorItemRepository: DebtorItemRepository,
     private val paymentRepository: PaymentRepository,
+    private val membershipRepository: MembershipRepository,
+    private val debtorService: DebtorService,
     private val objectMapper: ObjectMapper,
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private val transactionManager: PlatformTransactionManager? = null,
@@ -154,6 +161,7 @@ class SyncService(
                     "PAYMENT_CASH" -> processPaymentCash(
                         tenantId, user, userRole, mutation, nowInstant
                     )
+                    "DEBTOR_CREATE" -> processDebtorCreate(tenantId, userRole, mutation)
                     else -> {
                         mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
                         MutationResult(
@@ -167,7 +175,84 @@ class SyncService(
             }
         }
 
-        return txTemplate?.execute { executeBlock() } ?: executeBlock()
+        // A failed mutation is rolled back and answered on its own, so it cannot hold up the rest of the batch.
+        // Nothing is stored for it, so the phone may send it again, for example after a plan upgrade.
+        return try {
+            txTemplate?.execute { executeBlock() } ?: executeBlock()
+        } catch (e: SecurityRuleException) {
+            MutationResult(
+                client_uuid = mutation.client_uuid, result = "REJECTED", error_code = e.errorCode, message = e.message
+            )
+        } catch (e: Exception) {
+            if (generateSequence<Throwable>(e) { it.cause }.none { it is DataIntegrityViolationException }) throw e
+            MutationResult(
+                client_uuid = mutation.client_uuid,
+                result = "REJECTED",
+                error_code = "INVALID_DATA",
+                message = "The change does not fit the database rules"
+            )
+        }
+    }
+
+    private fun reject(tenantId: UUID, mutation: MutationDto, errorCode: String, message: String): MutationResult {
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "REJECTED")
+        return MutationResult(
+            client_uuid = mutation.client_uuid, result = "REJECTED", error_code = errorCode, message = message
+        )
+    }
+
+    /** A household added while the phone was offline. The phone uses the mutation id as the household id. */
+    private fun processDebtorCreate(tenantId: UUID, userRole: String, mutation: MutationDto): MutationResult {
+        if (userRole != "OWNER") {
+            return reject(tenantId, mutation, "FORBIDDEN", "Only OWNER can add a household")
+        }
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, DebtorCreatePayload::class.java)
+        } catch (e: Exception) {
+            return reject(tenantId, mutation, "INVALID_PAYLOAD", "Failed to parse DebtorCreatePayload")
+        }
+
+        val debtor = debtorService.create(
+            tenantId = tenantId,
+            role = userRole,
+            id = mutation.client_uuid,
+            name = payload.name,
+            phone = payload.phone,
+            routeSeq = payload.route_seq,
+            address = payload.address,
+            notes = payload.notes
+        )
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", debtor.id)
+        return MutationResult(client_uuid = mutation.client_uuid, result = "APPLIED", server_id = debtor.id)
+    }
+
+    /** One order per household, item and day: a new quantity replaces the earlier one. */
+    private fun saveIntent(
+        tenantId: UUID,
+        debtorId: UUID,
+        itemId: UUID,
+        serviceDate: LocalDate,
+        qtyMilli: Long,
+        now: Instant
+    ): IntentEntity {
+        val intent = intentRepository
+            ?.findByTenantIdAndDebtorIdAndItemIdAndServiceDate(tenantId, debtorId, itemId, serviceDate)
+            ?.copy(qtyMilli = qtyMilli, source = "APP", updatedAt = now)
+            ?: IntentEntity(
+                id = UuidV7.newId(),
+                tenantId = tenantId,
+                debtorId = debtorId,
+                itemId = itemId,
+                serviceDate = serviceDate,
+                qtyMilli = qtyMilli,
+                source = "APP",
+                createdAt = now,
+                updatedAt = now
+            )
+        intentRepository?.save(intent)
+        val rev = tenantRepository.incrementSyncRev(tenantId)
+        insertSyncEventSafe(tenantId, rev, debtorId, "DEBTOR", "UPSERT_INTENT", intent.id, intent, now)
+        return intent
     }
 
     private fun processEntryActual(
@@ -504,20 +589,9 @@ class SyncService(
         if (payload.qty_milli != null) {
             val delta = kotlin.math.abs(payload.qty_milli - entry.qtyMilli)
             if (delta > 1L) {
-                val intent = IntentEntity(
-                    id = UuidV7.newId(),
-                    tenantId = tenantId,
-                    debtorId = entry.debtorId,
-                    itemId = entry.itemId,
-                    serviceDate = entry.serviceDate.plusDays(1),
-                    qtyMilli = payload.qty_milli,
-                    source = "SYNC_CONFIRM",
-                    createdAt = nowInstant,
-                    updatedAt = nowInstant
+                saveIntent(
+                    tenantId, entry.debtorId, entry.itemId, entry.serviceDate.plusDays(1), payload.qty_milli, nowInstant
                 )
-                intentRepository?.save(intent)
-                val rev = tenantRepository.incrementSyncRev(tenantId)
-                insertSyncEventSafe(tenantId, rev, entry.debtorId, "DEBTOR", "UPSERT_INTENT", intent.id, intent, nowInstant)
                 mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", entry.id)
                 return MutationResult(
                     client_uuid = mutation.client_uuid,
@@ -681,6 +755,10 @@ class SyncService(
             }
         }
 
+        if (debtorRepository.findByTenantIdAndId(tenantId, payload.debtor_id) == null) {
+            return reject(tenantId, mutation, "DEBTOR_NOT_FOUND", "Debtor ${payload.debtor_id} does not exist in this tenant")
+        }
+
         val skip = SkipWindowEntity(
             id = UuidV7.newId(),
             tenantId = tenantId,
@@ -737,21 +815,16 @@ class SyncService(
             }
         }
 
-        val intent = IntentEntity(
-            id = UuidV7.newId(),
-            tenantId = tenantId,
-            debtorId = payload.debtor_id,
-            itemId = payload.item_id,
-            serviceDate = payload.service_date,
-            qtyMilli = payload.qty_milli,
-            source = "SYNC_INTENT",
-            createdAt = nowInstant,
-            updatedAt = nowInstant
-        )
-        intentRepository?.save(intent)
+        if (debtorRepository.findByTenantIdAndId(tenantId, payload.debtor_id) == null) {
+            return reject(tenantId, mutation, "DEBTOR_NOT_FOUND", "Debtor ${payload.debtor_id} does not exist in this tenant")
+        }
+        if (itemRepository.findByTenantIdAndId(tenantId, payload.item_id) == null) {
+            return reject(tenantId, mutation, "ITEM_NOT_FOUND", "Item ${payload.item_id} does not exist in this tenant")
+        }
 
-        val rev = tenantRepository.incrementSyncRev(tenantId)
-        insertSyncEventSafe(tenantId, rev, payload.debtor_id, "DEBTOR", "UPSERT_INTENT", intent.id, intent, nowInstant)
+        val intent = saveIntent(
+            tenantId, payload.debtor_id, payload.item_id, payload.service_date, payload.qty_milli, nowInstant
+        )
 
         mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", intent.id)
         return MutationResult(
@@ -783,7 +856,12 @@ class SyncService(
                 visibility = event.visibility,
                 op = event.op,
                 row_pk = event.rowPk,
-                payload = objectMapper.readTree(event.payload),
+                payload = if (event.op == "UPSERT_DEBTOR") {
+                    debtorRepository.findByTenantIdAndId(tenantId, event.rowPk)?.let { debtorSnapshots(tenantId, listOf(it)).single() }
+                        ?: objectMapper.readTree(event.payload) // deleted since
+                } else {
+                    objectMapper.readTree(event.payload)
+                },
                 created_at = event.createdAt
             )
         }
@@ -820,33 +898,14 @@ class SyncService(
             )
         }
 
-        val debtors = if (userRole == "HOUSEHOLD") {
-            if (ownDebtorId != null) {
-                debtorRepository.findByTenantIdAndId(tenantId, ownDebtorId)?.let {
-                    listOf(
-                        DebtorSnapshotDto(
-                            id = it.id,
-                            name = it.name,
-                            route_seq = it.routeSeq,
-                            phone = null,
-                            address = it.address
-                        )
-                    )
-                } ?: emptyList()
+        val debtors = debtorSnapshots(
+            tenantId,
+            if (userRole == "HOUSEHOLD") {
+                listOfNotNull(ownDebtorId?.let { debtorRepository.findByTenantIdAndId(tenantId, it) })
             } else {
-                emptyList()
+                debtorRepository.findAllByTenantIdOrderByRouteSeqAscNameAsc(tenantId)
             }
-        } else {
-            debtorRepository.findAllByTenantIdOrderByRouteSeqAscNameAsc(tenantId).map {
-                DebtorSnapshotDto(
-                    id = it.id,
-                    name = it.name,
-                    route_seq = it.routeSeq,
-                    phone = null,
-                    address = it.address
-                )
-            }
-        }
+        )
 
         val entries = if (userRole == "HOUSEHOLD") {
             if (ownDebtorId != null) {
@@ -900,6 +959,22 @@ class SyncService(
             entries = entries,
             payments = payments
         )
+    }
+
+    private fun debtorSnapshots(tenantId: UUID, debtors: List<DebtorEntity>): List<DebtorSnapshotDto> {
+        if (debtors.isEmpty()) return emptyList()
+        val phones = membershipRepository.findAllById(debtors.map { it.primaryMembershipId }).associate { it.id to it.phone }
+        val balances = debtorRepository.findBalances(tenantId, debtors.map { it.id }).associate { it.debtorId to it.balancePaise }
+        return debtors.map {
+            DebtorSnapshotDto(
+                id = it.id,
+                name = it.name,
+                route_seq = it.routeSeq,
+                phone = phones[it.primaryMembershipId],
+                address = it.address,
+                balance_paise = balances[it.id] ?: 0
+            )
+        }
     }
 
     fun insertSyncEventSafe(

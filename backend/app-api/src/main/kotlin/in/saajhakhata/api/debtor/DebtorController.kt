@@ -36,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
 data class CreateDebtorRequest(
+    val id: UUID? = null, // chosen by the phone, so a retry does not add the household twice
     @field:NotBlank(message = "name is required")
     val name: String,
     @field:NotBlank(message = "phone is required")
@@ -105,6 +106,7 @@ class DebtorController(
     private val itemRepository: ItemRepository,
     private val ledgerEntryRepository: LedgerEntryRepository,
     private val auditEventRepository: AuditEventRepository,
+    private val debtorService: DebtorService,
     private val roleGuard: RoleGuard,
     private val planGuard: PlanGuard
 ) {
@@ -140,64 +142,26 @@ class DebtorController(
         roleGuard.requireOwner()
         val ctx = TenantContextHolder.require()
 
-        // Enforce plan limits and active subscription (§15)
-        planGuard.checkCanAddHousehold(ctx.tenantId)
-        planGuard.checkMutationAllowed(ctx.tenantId, ctx.role)
-
-        val normalizedPhone = PhoneUtils.normalizeInE164(req.phone)
-            ?: return ResponseEntity.badRequest().build()
-
-        val now = Instant.now()
-
-        // 1. Create or link primary membership (Invariant §6: debtor has NO phone column)
-        val membership = membershipRepository.findByTenantIdAndPhoneAndRole(ctx.tenantId, normalizedPhone, "HOUSEHOLD")
-            ?: run {
-                val memId = UuidV7.newId()
-                membershipRepository.insert(
-                    id = memId,
-                    tenantId = ctx.tenantId,
-                    userId = null, // linked when household logs in
-                    phone = normalizedPhone,
-                    role = "HOUSEHOLD",
-                    status = "ACTIVE",
-                    createdAt = now,
-                    updatedAt = now
-                )
-                MembershipEntity(
-                    id = memId,
-                    tenantId = ctx.tenantId,
-                    userId = null,
-                    phone = normalizedPhone,
-                    role = "HOUSEHOLD",
-                    status = "ACTIVE",
-                    createdAt = now,
-                    updatedAt = now
-                )
-            }
-
-        // 2. Create debtor
-        val debtorId = UuidV7.newId()
-        debtorRepository.insert(
-            id = debtorId,
+        val debtor = debtorService.create(
             tenantId = ctx.tenantId,
-            primaryMembershipId = membership.id,
-            name = req.name.trim(),
+            role = ctx.role,
+            id = req.id,
+            name = req.name,
+            phone = req.phone,
             routeSeq = req.route_seq,
-            address = req.address?.trim(),
-            notes = req.notes?.trim(),
-            createdAt = now,
-            updatedAt = now
+            address = req.address,
+            notes = req.notes
         )
 
         return ResponseEntity.status(HttpStatus.CREATED).body(
             DebtorResponse(
-                id = debtorId,
+                id = debtor.id,
                 tenant_id = ctx.tenantId,
-                name = req.name.trim(),
-                route_seq = req.route_seq,
-                phone = membership.phone,
-                address = req.address?.trim(),
-                notes = req.notes?.trim()
+                name = debtor.name,
+                route_seq = debtor.routeSeq,
+                phone = PhoneUtils.normalizeInE164(req.phone),
+                address = debtor.address,
+                notes = debtor.notes
             )
         )
     }
@@ -307,6 +271,7 @@ class DebtorController(
                 createdAt = now,
                 updatedAt = now
             )
+            debtorService.announce(ctx.tenantId, debtorId, now)
         }
 
         // 5. Audit log: record COUNT ONLY, never phone numbers in logs (§17)
@@ -332,6 +297,7 @@ class DebtorController(
     }
 
     @PatchMapping("/{id}/route-seq")
+    @Transactional
     fun updateRouteSeq(
         @PathVariable id: UUID,
         @Valid @RequestBody req: UpdateRouteSeqRequest
@@ -344,6 +310,7 @@ class DebtorController(
 
         val updated = debtor.copy(routeSeq = req.route_seq, updatedAt = Instant.now())
         val saved = debtorRepository.save(updated)
+        debtorService.announce(ctx.tenantId, saved.id, saved.updatedAt)
         val membership = membershipRepository.findById(saved.primaryMembershipId).orElse(null)
 
         return ResponseEntity.ok(

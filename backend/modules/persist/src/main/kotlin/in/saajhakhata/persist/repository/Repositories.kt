@@ -2,6 +2,7 @@ package `in`.saajhakhata.persist.repository
 
 import `in`.saajhakhata.persist.entity.AppUserEntity
 import `in`.saajhakhata.persist.entity.AuditEventEntity
+import `in`.saajhakhata.persist.entity.DebtorBalance
 import `in`.saajhakhata.persist.entity.DebtorEntity
 import `in`.saajhakhata.persist.entity.DebtorItemEntity
 import `in`.saajhakhata.persist.entity.DeviceSessionEntity
@@ -116,6 +117,21 @@ interface DebtorRepository : CrudRepository<DebtorEntity, UUID> {
 
     @Query("SELECT COALESCE(MAX(route_seq), 0) FROM debtor WHERE tenant_id = :tenantId")
     fun findMaxRouteSeqByTenantId(tenantId: UUID): Int
+
+    /** What each household owes: everything billed, less everything paid. */
+    @Query("""
+        SELECT d.id AS debtor_id,
+               CAST(
+                   (SELECT COALESCE(SUM(e.amount_paise), 0) FROM ledger_entry e
+                     WHERE e.tenant_id = d.tenant_id AND e.debtor_id = d.id
+                       AND e.confirm_state NOT IN ('VOIDED', 'SUPERSEDED'))
+                 - (SELECT COALESCE(SUM(p.amount_paise), 0) FROM payment p
+                     WHERE p.tenant_id = d.tenant_id AND p.debtor_id = d.id AND p.status = 'POSTED')
+               AS BIGINT) AS balance_paise
+        FROM debtor d
+        WHERE d.tenant_id = :tenantId AND d.id IN (:debtorIds)
+    """)
+    fun findBalances(tenantId: UUID, debtorIds: Collection<UUID>): List<DebtorBalance>
 
     @Modifying
     @Query("UPDATE debtor SET name = :anonymizedName, address = NULL, notes = NULL, updated_at = :updatedAt WHERE tenant_id = :tenantId")

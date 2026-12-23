@@ -94,6 +94,14 @@ data class PaymentCashPayload(
     val note: String? = null
 )
 
+data class DebtorCreatePayload(
+    val name: String,
+    val phone: String,
+    val route_seq: Int = 0,
+    val address: String? = null,
+    val notes: String? = null
+)
+
 data class ItemSnapshotDto(
     val id: UUID,
     val sku: String,

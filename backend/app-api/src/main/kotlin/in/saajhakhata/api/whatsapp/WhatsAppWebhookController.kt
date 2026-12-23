@@ -7,15 +7,18 @@ import `in`.saajhakhata.persist.entity.IntentEntity
 import `in`.saajhakhata.persist.entity.SkipWindowEntity
 import `in`.saajhakhata.persist.repository.DebtorRepository
 import `in`.saajhakhata.persist.repository.IntentRepository
+import `in`.saajhakhata.persist.repository.ItemRepository
 import `in`.saajhakhata.persist.repository.LedgerEntryRepository
 import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.SkipWindowRepository
 import `in`.saajhakhata.persist.repository.SyncEventRepository
+import `in`.saajhakhata.persist.repository.TenantRepository
 import `in`.saajhakhata.security.phone.PhoneUtils
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -37,6 +40,8 @@ class WhatsAppWebhookController(
     private val syncEventRepository: SyncEventRepository,
     private val intentRepository: IntentRepository,
     private val skipWindowRepository: SkipWindowRepository,
+    private val itemRepository: ItemRepository,
+    private val tenantRepository: TenantRepository,
     private val objectMapper: ObjectMapper,
     @Value("\${saajha.whatsapp.verify-token:}")
     private val configuredVerifyToken: String,
@@ -72,6 +77,7 @@ class WhatsAppWebhookController(
      * Without this check anyone could answer on behalf of any household.
      */
     @PostMapping
+    @Transactional
     fun handleIncomingMessage(
         @RequestHeader("X-Hub-Signature-256", required = false) signature: String?,
         @RequestBody rawBody: String
@@ -148,12 +154,19 @@ class WhatsAppWebhookController(
                     emitSyncEvent(tenantId, debtor.id, "UPSERT_SKIP", skip.id, skip, now)
                 }
                 is ParsedInboundIntent.Intent -> {
-                    val defaultItem = debtor.id // Default placeholder item ID
-                    val intent = IntentEntity(
+                    // A message names no product, so the quantity is for milk
+                    val item = itemRepository.findByTenantIdAndSku(tenantId, "milk")
+                    if (item == null) {
+                        log.warn("WhatsApp order ignored: tenant {} sells no milk item", tenantId)
+                        continue
+                    }
+                    val intent = intentRepository.findByTenantIdAndDebtorIdAndItemIdAndServiceDate(
+                        tenantId, debtor.id, item.id, parsed.serviceDate
+                    )?.copy(qtyMilli = parsed.qtyMilli, source = "WHATSAPP", updatedAt = now) ?: IntentEntity(
                         id = UuidV7.newId(),
                         tenantId = tenantId,
                         debtorId = debtor.id,
-                        itemId = defaultItem,
+                        itemId = item.id,
                         serviceDate = parsed.serviceDate,
                         qtyMilli = parsed.qtyMilli,
                         source = "WHATSAPP",
@@ -172,7 +185,9 @@ class WhatsAppWebhookController(
 
     private fun handleConfirm(tenantId: UUID, debtorId: UUID, specificEntryId: UUID?, now: Instant) {
         val pendingEntries = if (specificEntryId != null) {
-            ledgerEntryRepository.findByTenantIdAndId(tenantId, specificEntryId)?.let { listOf(it) } ?: emptyList()
+            ledgerEntryRepository.findByTenantIdAndId(tenantId, specificEntryId)
+                ?.takeIf { it.debtorId == debtorId }
+                ?.let { listOf(it) } ?: emptyList()
         } else {
             ledgerEntryRepository.findPendingConfirmByDebtor(tenantId, debtorId)
         }
@@ -193,13 +208,18 @@ class WhatsAppWebhookController(
 
     private fun handleDispute(tenantId: UUID, debtorId: UUID, specificEntryId: UUID?, reason: String?, now: Instant) {
         val targetEntries = if (specificEntryId != null) {
-            ledgerEntryRepository.findByTenantIdAndId(tenantId, specificEntryId)?.let { listOf(it) } ?: emptyList()
+            ledgerEntryRepository.findByTenantIdAndId(tenantId, specificEntryId)
+                ?.takeIf { it.debtorId == debtorId }
+                ?.let { listOf(it) } ?: emptyList()
         } else {
             ledgerEntryRepository.findPendingConfirmByDebtor(tenantId, debtorId)
         }
 
         val target = targetEntries.firstOrNull() ?: return
-        if (target.disputeCount == 0) {
+        // Same rules as a dispute from the app
+        val disputable = target.confirmState in setOf("PENDING_CONFIRM", "CONFIRMED", "AUTO_CONFIRMED") &&
+            !now.isAfter(target.disputeUntil)
+        if (disputable && target.disputeCount == 0) {
             val disputed = target.copy(
                 confirmState = "DISPUTED",
                 disputeCount = target.disputeCount + 1,
@@ -215,7 +235,7 @@ class WhatsAppWebhookController(
         val payloadStr = objectMapper.writeValueAsString(payloadObj)
         syncEventRepository.insertSyncEvent(
             tenantId = tenantId,
-            rev = System.currentTimeMillis(),
+            rev = tenantRepository.incrementSyncRev(tenantId),
             debtorId = debtorId,
             visibility = "DEBTOR",
             op = op,
