@@ -1,23 +1,7 @@
 <resources>
     <string name="app_name">साझा खाता</string>
-    <string name="tagline">One book. Both sides trust it.</string>
     <string name="role_vendor">Vendor</string>
     <string name="role_household">Household</string>
-    <string name="welcome_message">Welcome to SaajhaKhata</string>
-
-    <string name="lock_screen_title">Set Device Lock</string>
-    <string name="lock_screen_description">Screen lock (PIN, password, or pattern) is required on this device to protect confidential ledger entries and debtor balances.</string>
-    <string name="lock_screen_open_settings">Open Lock Settings</string>
-
-    <string name="login_phone_prompt">Enter your mobile number</string>
-    <string name="btn_send_otp">Send OTP</string>
-    <string name="btn_back">Back</string>
-    <string name="verify_otp_title">Verify OTP</string>
-    <string name="otp_sent_to">OTP sent to</string>
-    <string name="change_phone">Change</string>
-    <string name="resend_otp_in">Resend in</string>
-    <string name="btn_resend_otp">Resend OTP</string>
-    <string name="btn_verify_otp">Verify OTP</string>
 
     <string name="switch_role_title">Switch Role</string>
     <string name="switch_role_subtitle">Select your account or business profile</string>
@@ -219,4 +203,44 @@
     <string name="app_lock_title">Touch the fingerprint sensor to open</string>
     <string name="btn_open_app">Open</string>
     <string name="setting_fingerprint_lock">Open with fingerprint</string>
+    <string name="login_vendor_title">I sell milk</string>
+    <string name="btn_google_login">Continue with Google</string>
+    <string name="login_customer_title">I am a customer or helper</string>
+    <string name="login_customer_help">Open the link your milkman sent on WhatsApp, or scan his QR.</string>
+    <string name="btn_scan_qr">Scan QR</string>
+    <string name="dairy_name_title">What is your dairy called?</string>
+    <string name="dairy_name_suggestion">%1$s Dairy</string>
+    <string name="dairy_name_default">My Dairy</string>
+    <string name="btn_continue">Continue</string>
+    <string name="btn_not_vendor">I do not sell milk</string>
+    <string name="error_google_login">Google login did not work. Try again.</string>
+    <string name="error_no_internet">No internet. Check the connection and try again.</string>
+    <string name="error_try_again">That did not work. Try again.</string>
+    <string name="error_link_not_valid">This link no longer works. Ask your milkman for a new one.</string>
+    <string name="error_already_member">This phone is already connected to this dairy.</string>
+    <string name="error_not_our_qr">This is not a Saajha Khata QR.</string>
+    <string name="error_link_not_made">That did not work. Check the internet. A new customer must sync first.</string>
+    <string name="link_give_login">Connect their phone</string>
+    <string name="btn_send_whatsapp">Send on WhatsApp</string>
+    <string name="btn_show_qr">Show QR</string>
+    <string name="link_qr_help">Ask them to scan this with their phone. It works once.</string>
+    <string name="link_phones_connected">Phones already connected: %1$d</string>
+    <string name="btn_stop_login">Stop their login</string>
+    <string name="link_cancel_confirm">Their phones will be logged out. You can send a new link later.</string>
+    <string name="btn_yes_stop">Yes, stop</string>
+    <string name="btn_close">Close</string>
+    <string name="link_whatsapp_message">%1$s: tap this link to open your account.\n%2$s\n\nIt is only for you. Do not forward it.</string>
+    <string name="link_add_to_phone">Add this account to this phone?</string>
+    <string name="btn_add_account">Add</string>
+    <string name="logout_title">Log out?</string>
+    <string name="logout_needs_link">To come back you will need a new link from the milkman.</string>
+    <string name="logout_needs_google">To come back, log in with the same Google account.</string>
+    <string name="pin_choose">Choose a 4-digit PIN</string>
+    <string name="pin_repeat">Enter the same PIN again</string>
+    <string name="pin_enter">Enter your PIN</string>
+    <string name="pin_mismatch">The two PINs were different. Choose again.</string>
+    <string name="pin_wrong">Wrong PIN. Try again.</string>
+    <string name="pin_wait">Too many wrong tries. Wait %1$d seconds.</string>
+    <string name="pin_erase">Erase</string>
+    <string name="btn_forgot_pin">Forgot PIN? Log in again</string>
 </resources>

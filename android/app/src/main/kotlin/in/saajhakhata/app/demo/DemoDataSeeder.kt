@@ -160,11 +160,6 @@ object DemoDataSeeder {
             refreshToken = "demo-refresh-token",
             roles = roles
         )
-        sessionManager.saveUserProfile(
-            userId = "demo-user-id",
-            phone = "8109705411",
-            roles = roles
-        )
         sessionManager.setActiveRoleAndTenant(
             role = if (asVendor) "OWNER" else "HOUSEHOLD",
             tenantId = DEMO_TENANT_ID,

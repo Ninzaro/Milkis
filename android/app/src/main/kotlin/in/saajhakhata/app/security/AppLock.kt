@@ -1,5 +1,7 @@
 package `in`.saajhakhata.app.security
 
+import android.app.KeyguardManager
+import android.content.Context
 import android.os.SystemClock
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
@@ -21,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +47,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import `in`.saajhakhata.app.R
+import `in`.saajhakhata.app.demo.DemoDataSeeder
 import `in`.saajhakhata.app.session.SessionManager
+import kotlinx.coroutines.launch
 
 // Wet hands fail the sensor, so the phone's own PIN or pattern always works too
 private const val UNLOCK_WITH = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
@@ -78,24 +84,34 @@ class AppLock(private val clock: () -> Long) {
     }
 }
 
+fun isDeviceSecure(context: Context): Boolean =
+    (context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isDeviceSecure == true
+
 /**
- * Asks for a fingerprint before showing a vendor's ledger. It guards the screen of a phone that is already
- * logged in; it does not replace the login. Households see only their own bill, so they are not asked.
+ * Guards a vendor's ledger on a phone that is already logged in; it does not replace the login.
+ * Asks for the fingerprint, or for the app's own PIN when the phone has no screen lock.
+ * Households see only their own bill, so they are not asked.
  */
 @Composable
 fun AppLockGate(
     sessionManager: SessionManager,
+    onForgotPin: () -> Unit,
     lock: AppLock = AppLock.shared,
     content: @Composable () -> Unit
 ) {
     val session by sessionManager.sessionFlow.collectAsState(initial = sessionManager.getSession())
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    var deviceSecure by remember { mutableStateOf(isDeviceSecure(context)) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) lock.onLeave()
-            if (event == Lifecycle.Event.ON_START) lock.onReturn()
+            if (event == Lifecycle.Event.ON_START) {
+                deviceSecure = isDeviceSecure(context)
+                lock.onReturn()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -106,15 +122,34 @@ fun AppLockGate(
         if (!session.isLoggedIn) lock.open()
     }
 
-    val isVendor = session.activeRole == "OWNER" || session.activeRole == "HELPER"
-    val canAsk = remember {
+    val isVendor = session.isLoggedIn && (session.activeRole == "OWNER" || session.activeRole == "HELPER")
+    val isDemo = session.activeTenantId == DemoDataSeeder.DEMO_TENANT_ID
+    val canAsk = remember(deviceSecure) {
         BiometricManager.from(context).canAuthenticate(UNLOCK_WITH) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    if (session.isLoggedIn && isVendor && session.fingerprintLock && canAsk && !lock.isOpen) {
-        AppLockScreen(onOpened = lock::open)
-    } else {
-        content()
+    when {
+        !isVendor || isDemo -> content()
+        !deviceSecure && !session.hasPin -> PinSetupScreen(
+            onChosen = { pin ->
+                scope.launch {
+                    sessionManager.setPin(pin)
+                    lock.open()
+                }
+            }
+        )
+        lock.isOpen -> content()
+        !deviceSecure -> PinEntryScreen(
+            check = { sessionManager.checkPin(it) },
+            onOpened = lock::open,
+            footer = {
+                TextButton(onClick = onForgotPin, modifier = Modifier.padding(top = 16.dp)) {
+                    Text(stringResource(R.string.btn_forgot_pin), style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        )
+        session.fingerprintLock && canAsk -> AppLockScreen(onOpened = lock::open)
+        else -> content()
     }
 }
 

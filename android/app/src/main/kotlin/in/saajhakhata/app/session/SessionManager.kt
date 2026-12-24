@@ -5,9 +5,13 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import `in`.saajhakhata.app.network.model.RoleClaimDto
+import `in`.saajhakhata.app.security.Pin
+import `in`.saajhakhata.app.security.PinCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -28,13 +33,12 @@ data class SessionData(
     val deviceId: String,
     val accessToken: String? = null,
     val refreshToken: String? = null,
-    val userId: String? = null,
-    val phone: String? = null,
     val roles: List<RoleClaimDto> = emptyList(),
     val activeTenantId: String? = null,
     val activeRole: String? = null,
     val activeDebtorId: String? = null,
-    val fingerprintLock: Boolean = true
+    val fingerprintLock: Boolean = true,
+    val hasPin: Boolean = false
 ) {
     val isLoggedIn: Boolean
         get() = !accessToken.isNullOrBlank() && !refreshToken.isNullOrBlank()
@@ -56,13 +60,14 @@ class SessionManager(
         val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         val KEY_ACCESS_TOKEN = stringPreferencesKey("access_token")
         val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
-        val KEY_USER_ID = stringPreferencesKey("user_id")
-        val KEY_PHONE = stringPreferencesKey("phone")
         val KEY_ROLES_JSON = stringPreferencesKey("roles_json")
         val KEY_ACTIVE_TENANT_ID = stringPreferencesKey("active_tenant_id")
         val KEY_ACTIVE_ROLE = stringPreferencesKey("active_role")
         val KEY_ACTIVE_DEBTOR_ID = stringPreferencesKey("active_debtor_id")
         val KEY_FINGERPRINT_LOCK = booleanPreferencesKey("fingerprint_lock")
+        val KEY_PIN_HASH = stringPreferencesKey("pin_hash")
+        val KEY_PIN_WRONG_TRIES = intPreferencesKey("pin_wrong_tries")
+        val KEY_PIN_WAIT_UNTIL = longPreferencesKey("pin_wait_until")
 
         @Volatile
         private var INSTANCE: SessionManager? = null
@@ -97,13 +102,12 @@ class SessionManager(
             deviceId = existingDeviceId,
             accessToken = prefs[KEY_ACCESS_TOKEN],
             refreshToken = prefs[KEY_REFRESH_TOKEN],
-            userId = prefs[KEY_USER_ID],
-            phone = prefs[KEY_PHONE],
             roles = roles,
             activeTenantId = prefs[KEY_ACTIVE_TENANT_ID],
             activeRole = prefs[KEY_ACTIVE_ROLE],
             activeDebtorId = prefs[KEY_ACTIVE_DEBTOR_ID],
-            fingerprintLock = prefs[KEY_FINGERPRINT_LOCK] ?: true
+            fingerprintLock = prefs[KEY_FINGERPRINT_LOCK] ?: true,
+            hasPin = prefs[KEY_PIN_HASH] != null
         )
     }
 
@@ -125,13 +129,12 @@ class SessionManager(
                 deviceId = devId,
                 accessToken = initialPrefs?.get(KEY_ACCESS_TOKEN),
                 refreshToken = initialPrefs?.get(KEY_REFRESH_TOKEN),
-                userId = initialPrefs?.get(KEY_USER_ID),
-                phone = initialPrefs?.get(KEY_PHONE),
                 roles = roles,
                 activeTenantId = initialPrefs?.get(KEY_ACTIVE_TENANT_ID),
                 activeRole = initialPrefs?.get(KEY_ACTIVE_ROLE),
                 activeDebtorId = initialPrefs?.get(KEY_ACTIVE_DEBTOR_ID),
-                fingerprintLock = initialPrefs?.get(KEY_FINGERPRINT_LOCK) ?: true
+                fingerprintLock = initialPrefs?.get(KEY_FINGERPRINT_LOCK) ?: true,
+                hasPin = initialPrefs?.get(KEY_PIN_HASH) != null
             )
         }
     )
@@ -177,36 +180,6 @@ class SessionManager(
         }
     }
 
-    suspend fun saveUserProfile(
-        userId: String,
-        phone: String,
-        roles: List<RoleClaimDto>
-    ) {
-        dataStore.edit { prefs ->
-            prefs[KEY_USER_ID] = userId
-            prefs[KEY_PHONE] = phone
-            prefs[KEY_ROLES_JSON] = json.encodeToString(roles)
-
-            // Auto-select role/tenant if not set or if current selection is invalid
-            val currentTenant = prefs[KEY_ACTIVE_TENANT_ID]
-            val hasCurrent = roles.any { it.tenant_id == currentTenant }
-            if (currentTenant == null || !hasCurrent) {
-                if (roles.isNotEmpty()) {
-                    // Prefer vendor role (OWNER/HELPER) if present, else first role
-                    val preferred = roles.firstOrNull { it.role == "OWNER" || it.role == "HELPER" }
-                        ?: roles.first()
-                    prefs[KEY_ACTIVE_TENANT_ID] = preferred.tenant_id
-                    prefs[KEY_ACTIVE_ROLE] = preferred.role
-                    if (preferred.debtor_id != null) {
-                        prefs[KEY_ACTIVE_DEBTOR_ID] = preferred.debtor_id
-                    } else {
-                        prefs.remove(KEY_ACTIVE_DEBTOR_ID)
-                    }
-                }
-            }
-        }
-    }
-
     suspend fun setActiveRoleAndTenant(
         role: String,
         tenantId: String,
@@ -225,6 +198,39 @@ class SessionManager(
 
     suspend fun setFingerprintLock(enabled: Boolean) {
         dataStore.edit { prefs -> prefs[KEY_FINGERPRINT_LOCK] = enabled }
+    }
+
+    suspend fun setPin(pin: String) {
+        val hash = withContext(Dispatchers.Default) { Pin.hash(pin) }
+        dataStore.edit { prefs ->
+            prefs[KEY_PIN_HASH] = hash
+            prefs.remove(KEY_PIN_WRONG_TRIES)
+            prefs.remove(KEY_PIN_WAIT_UNTIL)
+        }
+    }
+
+    /** Every fifth wrong try means a wait, longer each time, so 10,000 PINs cannot be tried by hand. */
+    suspend fun checkPin(pin: String, now: Long = System.currentTimeMillis()): PinCheck {
+        val saved = dataStore.data.first()
+        val hash = saved[KEY_PIN_HASH] ?: return PinCheck.Wrong
+        val waitMs = (saved[KEY_PIN_WAIT_UNTIL] ?: 0L) - now
+        if (waitMs > 0) return PinCheck.Wait(((waitMs + 999) / 1000).toInt())
+
+        if (withContext(Dispatchers.Default) { Pin.matches(pin, hash) }) {
+            dataStore.edit { prefs ->
+                prefs.remove(KEY_PIN_WRONG_TRIES)
+                prefs.remove(KEY_PIN_WAIT_UNTIL)
+            }
+            return PinCheck.Ok
+        }
+
+        val tries = (saved[KEY_PIN_WRONG_TRIES] ?: 0) + 1
+        val nextWaitMs = if (tries % Pin.TRIES_BEFORE_WAIT == 0) Pin.WAIT_MS * (tries / Pin.TRIES_BEFORE_WAIT) else 0L
+        dataStore.edit { prefs ->
+            prefs[KEY_PIN_WRONG_TRIES] = tries
+            if (nextWaitMs > 0) prefs[KEY_PIN_WAIT_UNTIL] = now + nextWaitMs
+        }
+        return if (nextWaitMs > 0) PinCheck.Wait((nextWaitMs / 1000).toInt()) else PinCheck.Wrong
     }
 
     suspend fun clearSession() {

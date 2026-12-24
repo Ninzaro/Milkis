@@ -65,6 +65,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import `in`.saajhakhata.app.R
+import `in`.saajhakhata.app.link.ShareLoginDialog
+import `in`.saajhakhata.app.security.isDeviceSecure
 import `in`.saajhakhata.app.session.SessionData
 
 import androidx.compose.foundation.lazy.LazyColumn
@@ -98,6 +100,7 @@ import androidx.compose.runtime.LaunchedEffect
 import `in`.saajhakhata.app.network.ApiClient
 import `in`.saajhakhata.app.network.model.HelperDto
 import `in`.saajhakhata.app.network.model.InviteHelperRequest
+import `in`.saajhakhata.app.network.model.LinkTargetRequest
 import `in`.saajhakhata.app.network.model.UpdateTenantSettingsRequest
 import `in`.saajhakhata.app.session.SessionManager
 import java.text.SimpleDateFormat
@@ -635,6 +638,7 @@ fun VendorKhataScreen(
     var showAddCustomerDialog by remember { mutableStateOf(false) }
     var selectedDebtorForPayment by remember { mutableStateOf<DebtorEntity?>(null) }
     var selectedDebtorForHistory by remember { mutableStateOf<DebtorEntity?>(null) }
+    var debtorToShare by remember { mutableStateOf<DebtorEntity?>(null) }
     var debtorToDelete by remember { mutableStateOf<DebtorEntity?>(null) }
 
     Column(
@@ -792,6 +796,13 @@ fun VendorKhataScreen(
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (sessionData.activeRole == "OWNER") {
+                                    IconButton(onClick = { debtorToShare = debtor }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = stringResource(R.string.link_give_login),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { debtorToDelete = debtor },
                                         modifier = Modifier.size(36.dp)
@@ -820,6 +831,15 @@ fun VendorKhataScreen(
                 }
             }
         }
+    }
+
+    debtorToShare?.let { debtor ->
+        ShareLoginDialog(
+            name = debtor.name,
+            phone = debtor.phone,
+            target = LinkTargetRequest(debtor_id = debtor.id),
+            onDismiss = { debtorToShare = null }
+        )
     }
 
     if (showAddCustomerDialog) {
@@ -1863,6 +1883,7 @@ fun VendorSettingsScreen(
     var isLoadingHelpers by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var helperToRevoke by remember { mutableStateOf<HelperDto?>(null) }
+    var helperToShare by remember { mutableStateOf<HelperDto?>(null) }
 
     val isOwner = sessionData.activeRole == "OWNER"
 
@@ -1905,12 +1926,6 @@ fun VendorSettingsScreen(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Phone: ${sessionData.phone?.let { if (it.startsWith("+91")) it else "+91 $it" } ?: ""}",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Active Role: ${sessionData.activeRole ?: ""}",
                     style = MaterialTheme.typography.bodyMedium
@@ -2042,7 +2057,13 @@ fun VendorSettingsScreen(
                                 }
 
                                 if (isActive) {
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    IconButton(onClick = { helperToShare = h }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = stringResource(R.string.link_give_login),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     OutlinedButton(
                                         onClick = { helperToRevoke = h },
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -2076,21 +2097,24 @@ fun VendorSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.setting_fingerprint_lock),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f)
-            )
-            Switch(
-                checked = session.fingerprintLock,
-                onCheckedChange = { scope.launch { sessionManager.setFingerprintLock(it) } }
-            )
+        // Without a screen lock on the phone, the PIN is always asked
+        if (isDeviceSecure(context)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.setting_fingerprint_lock),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = session.fingerprintLock,
+                    onCheckedChange = { scope.launch { sessionManager.setFingerprintLock(it) } }
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
-        Spacer(modifier = Modifier.height(16.dp))
 
         Button(
             onClick = onLogout,
@@ -2103,6 +2127,15 @@ fun VendorSettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    helperToShare?.let { helper ->
+        ShareLoginDialog(
+            name = helper.name ?: helper.phone,
+            phone = helper.phone,
+            target = LinkTargetRequest(helper_id = helper.id),
+            onDismiss = { helperToShare = null }
+        )
     }
 
     // Invite Assistant Dialog
@@ -2162,6 +2195,7 @@ fun VendorSettingsScreen(
                                 if (res.isSuccessful) {
                                     res.body()?.let { newHelper ->
                                         helpers = (helpers.filter { it.id != newHelper.id } + newHelper)
+                                        helperToShare = newHelper // the helper needs the link to log in
                                     }
                                     showInviteDialog = false
                                 } else {

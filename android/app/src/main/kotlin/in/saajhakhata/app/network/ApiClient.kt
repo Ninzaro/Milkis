@@ -98,6 +98,20 @@ object ApiClient {
         return retrofit.create(`in`.saajhakhata.app.network.api.SyncApiService::class.java)
     }
 
+    fun createLinkApiService(
+        sessionManager: SessionManager,
+        baseUrl: String = DEFAULT_BASE_URL
+    ): `in`.saajhakhata.app.network.api.LinkApiService {
+        val client = createAuthenticatedClient(sessionManager)
+        val retrofit = Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory(contentType))
+            .build()
+
+        return retrofit.create(`in`.saajhakhata.app.network.api.LinkApiService::class.java)
+    }
+
     fun createDebtorApiService(
         sessionManager: SessionManager,
         baseUrl: String = DEFAULT_BASE_URL
