@@ -216,4 +216,7 @@
     <string name="refused_not_counted">ये बकाया में नहीं जोड़े गए हैं।</string>
     <string name="refused_more">और %1$d</string>
     <string name="btn_remove_from_list">सूची से हटाएं</string>
+    <string name="app_lock_title">खाता खोलने के लिए अंगूठा लगाएं</string>
+    <string name="btn_open_app">खोलें</string>
+    <string name="setting_fingerprint_lock">अंगूठे से खोलें</string>
 </resources>

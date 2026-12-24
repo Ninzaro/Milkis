@@ -1856,6 +1856,7 @@ fun VendorSettingsScreen(
     val scope = rememberCoroutineScope()
     val sessionManager = remember { SessionManager.getInstance(context) }
     val helperApi = remember { ApiClient.createHelperApiService(sessionManager) }
+    val session by sessionManager.sessionFlow.collectAsState(initial = sessionManager.getSession())
 
     var helpers by remember { mutableStateOf<List<HelperDto>>(emptyList()) }
     var helperCanCash by remember { mutableStateOf(false) }
@@ -2074,6 +2075,22 @@ fun VendorSettingsScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.setting_fingerprint_lock),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = session.fingerprintLock,
+                onCheckedChange = { scope.launch { sessionManager.setFingerprintLock(it) } }
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
 
         Button(
             onClick = onLogout,

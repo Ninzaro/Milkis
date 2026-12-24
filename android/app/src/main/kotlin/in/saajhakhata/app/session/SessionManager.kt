@@ -3,6 +3,7 @@ package `in`.saajhakhata.app.session
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -32,7 +33,8 @@ data class SessionData(
     val roles: List<RoleClaimDto> = emptyList(),
     val activeTenantId: String? = null,
     val activeRole: String? = null,
-    val activeDebtorId: String? = null
+    val activeDebtorId: String? = null,
+    val fingerprintLock: Boolean = true
 ) {
     val isLoggedIn: Boolean
         get() = !accessToken.isNullOrBlank() && !refreshToken.isNullOrBlank()
@@ -60,6 +62,7 @@ class SessionManager(
         val KEY_ACTIVE_TENANT_ID = stringPreferencesKey("active_tenant_id")
         val KEY_ACTIVE_ROLE = stringPreferencesKey("active_role")
         val KEY_ACTIVE_DEBTOR_ID = stringPreferencesKey("active_debtor_id")
+        val KEY_FINGERPRINT_LOCK = booleanPreferencesKey("fingerprint_lock")
 
         @Volatile
         private var INSTANCE: SessionManager? = null
@@ -99,7 +102,8 @@ class SessionManager(
             roles = roles,
             activeTenantId = prefs[KEY_ACTIVE_TENANT_ID],
             activeRole = prefs[KEY_ACTIVE_ROLE],
-            activeDebtorId = prefs[KEY_ACTIVE_DEBTOR_ID]
+            activeDebtorId = prefs[KEY_ACTIVE_DEBTOR_ID],
+            fingerprintLock = prefs[KEY_FINGERPRINT_LOCK] ?: true
         )
     }
 
@@ -126,7 +130,8 @@ class SessionManager(
                 roles = roles,
                 activeTenantId = initialPrefs?.get(KEY_ACTIVE_TENANT_ID),
                 activeRole = initialPrefs?.get(KEY_ACTIVE_ROLE),
-                activeDebtorId = initialPrefs?.get(KEY_ACTIVE_DEBTOR_ID)
+                activeDebtorId = initialPrefs?.get(KEY_ACTIVE_DEBTOR_ID),
+                fingerprintLock = initialPrefs?.get(KEY_FINGERPRINT_LOCK) ?: true
             )
         }
     )
@@ -216,6 +221,10 @@ class SessionManager(
                 prefs.remove(KEY_ACTIVE_DEBTOR_ID)
             }
         }
+    }
+
+    suspend fun setFingerprintLock(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[KEY_FINGERPRINT_LOCK] = enabled }
     }
 
     suspend fun clearSession() {

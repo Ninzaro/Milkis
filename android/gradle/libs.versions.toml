@@ -23,6 +23,7 @@ ksp = "2.0.21-1.0.28"
 googleServices = "4.4.2"
 firebaseBom = "33.7.0"
 playServicesAuth = "21.3.0"
+biometric = "1.1.0"
 
 
 
@@ -51,6 +52,7 @@ play-services-auth-api-phone = { group = "com.google.android.gms", name = "play-
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 
 

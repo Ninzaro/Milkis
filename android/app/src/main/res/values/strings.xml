@@ -216,4 +216,7 @@
     <string name="refused_not_counted">These are not counted in the dues.</string>
     <string name="refused_more">And %1$d more</string>
     <string name="btn_remove_from_list">Remove from list</string>
+    <string name="app_lock_title">Touch the fingerprint sensor to open</string>
+    <string name="btn_open_app">Open</string>
+    <string name="setting_fingerprint_lock">Open with fingerprint</string>
 </resources>

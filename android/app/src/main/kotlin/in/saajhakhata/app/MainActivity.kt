@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import `in`.saajhakhata.app.auth.AuthScreen
 import `in`.saajhakhata.app.auth.AuthViewModel
@@ -36,6 +36,7 @@ import `in`.saajhakhata.app.household.HouseholdShell
 import `in`.saajhakhata.app.network.ApiClient
 import `in`.saajhakhata.app.notify.SaajhaKhataNotificationManager
 import `in`.saajhakhata.app.role.RoleSwitcherBottomSheet
+import `in`.saajhakhata.app.security.AppLockGate
 import `in`.saajhakhata.app.security.DeviceLockGate
 import `in`.saajhakhata.app.session.SessionData
 import `in`.saajhakhata.app.session.SessionManager
@@ -44,7 +45,8 @@ import `in`.saajhakhata.core.design.theme.SaajhaKhataTheme
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 
-class MainActivity : ComponentActivity() {
+// The fingerprint prompt needs a FragmentActivity
+class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,12 +62,14 @@ class MainActivity : ComponentActivity() {
             SaajhaKhataTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     DeviceLockGate {
-                        SaajhaKhataApp(
-                            sessionManager = sessionManager,
-                            authViewModel = viewModel {
-                                AuthViewModel(authApiService, sessionManager)
-                            }
-                        )
+                        AppLockGate(sessionManager) {
+                            SaajhaKhataApp(
+                                sessionManager = sessionManager,
+                                authViewModel = viewModel {
+                                    AuthViewModel(authApiService, sessionManager)
+                                }
+                            )
+                        }
                     }
                 }
             }
