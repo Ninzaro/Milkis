@@ -2,6 +2,7 @@ package `in`.saajhakhata.app
 
 import android.graphics.Bitmap
 import androidx.annotation.StringRes
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import `in`.saajhakhata.app.session.SessionManager
@@ -17,13 +19,15 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 
 /** Opens the app the way people do, with the demo data, and keeps a picture of each screen. */
 @RunWith(AndroidJUnit4::class)
 class ScreensTest {
 
-    @get:Rule val app = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = -2) val app = createAndroidComposeRule<MainActivity>()
 
     private fun text(@StringRes id: Int, vararg args: Any) = app.activity.getString(id, *args)
 
@@ -37,6 +41,12 @@ class ScreensTest {
         val file = File(app.activity.getExternalFilesDir("screens"), "$name.png")
         val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         file.outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** What was on screen when a step did not work. */
+    @get:Rule(order = -1)
+    val onFailure = object : TestWatcher() {
+        override fun failed(e: Throwable, description: Description) = picture("failed-${description.methodName}")
     }
 
     @Before
@@ -54,8 +64,8 @@ class ScreensTest {
 
         app.onNodeWithText(text(R.string.tab_delivery)).performClick()
         waitFor(text(R.string.plan_holiday))
-        waitFor("2.5 L")
         picture("3-vendor-round")
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("2.5 L", substring = true))
 
         app.onNodeWithText(text(R.string.tab_order)).performClick()
         waitFor("अमित")
