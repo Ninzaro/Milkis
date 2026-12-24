@@ -276,7 +276,7 @@ fun VendorDashboardScreen(
                 ) {
                     Column {
                         Text(
-                            text = "कुल बकाया (Pending Khata Balance)",
+                            text = stringResource(R.string.report_total_outstanding),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -294,7 +294,7 @@ fun VendorDashboardScreen(
                     ) {
                         Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.End) {
                             Text(
-                                text = "कुल वसूली (Paid)",
+                                text = stringResource(R.string.dashboard_paid),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline
                             )
@@ -402,7 +402,7 @@ fun VendorDashboardScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "पिछले 7 दिनों में कोई बिक्री दर्ज नहीं हुई।",
+                            text = stringResource(R.string.dashboard_no_sales),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.outline
                         )

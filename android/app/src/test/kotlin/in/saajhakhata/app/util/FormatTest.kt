@@ -12,4 +12,14 @@ class FormatTest {
         assertEquals("0 L", formatQuantity(0, "L"))
         assertEquals("₹1,234.50", formatMoney(123_450))
     }
+
+    @Test
+    fun `typed amounts lose nothing`() {
+        assertEquals(1999L, rupeesToPaise("19.99")) // 19.99 * 100 is 1998.99… in floating point
+        assertEquals(6000L, rupeesToPaise("60"))
+        assertEquals(290L, quantityToMilli("0.29"))
+        assertEquals(1500L, quantityToMilli(" 1.5 "))
+        assertEquals(null, rupeesToPaise(""))
+        assertEquals(null, quantityToMilli("1.5.2"))
+    }
 }

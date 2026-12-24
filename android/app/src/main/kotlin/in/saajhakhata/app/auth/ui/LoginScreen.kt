@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import `in`.saajhakhata.app.R
 import `in`.saajhakhata.app.auth.AuthUiState
+import `in`.saajhakhata.app.ui.LanguageButton
 
 /** Nothing to type. [onDemo] is null outside debug builds. */
 @Composable
@@ -97,6 +98,9 @@ fun LoginScreen(
                 fontWeight = FontWeight.Bold
             )
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        LanguageButton()
 
         if (onDemo != null) {
             Spacer(modifier = Modifier.height(24.dp))

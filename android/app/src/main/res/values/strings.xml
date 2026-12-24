@@ -267,4 +267,25 @@
     <string name="refused_dispute_late">The time to dispute this is over.</string>
     <string name="refused_already_disputed">You have disputed this once already.</string>
     <string name="refused_changed_since">This delivery has changed since.</string>
+    <string name="other_language">हिन्दी</string>
+    <string name="products_title">Products and stock</string>
+    <string name="products_count">Products: %1$d</string>
+    <string name="product_saved">Saved</string>
+    <string name="product_needs_internet">Not saved. Products and prices need the internet. Try again.</string>
+    <string name="product_stock_today">How much do you have today?</string>
+    <string name="product_unit">Sold by</string>
+    <string name="product_name_missing">Enter the product\'s name.</string>
+    <string name="product_rate_missing">Enter the rate.</string>
+    <string name="btn_save">Save</string>
+    <string name="dashboard_paid">Total received</string>
+    <string name="dashboard_no_sales">No sales in the last 7 days.</string>
+    <string name="report_top_product">Sold most: %1$s (%2$s)</string>
+    <string name="report_no_sales">No sales in this period.</string>
+    <string name="report_low_stock">Products running low: %1$d</string>
+    <string name="report_stock_fine">Enough stock of every product.</string>
+    <string name="report_customers_due">%1$d of %2$d customers owe money.</string>
+    <string name="report_which">Which report</string>
+    <string name="report_period">For which days</string>
+    <string name="report_format">Send as</string>
+    <string name="report_preview">Summary</string>
 </resources>

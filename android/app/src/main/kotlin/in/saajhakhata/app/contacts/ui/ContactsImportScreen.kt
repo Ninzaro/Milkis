@@ -109,7 +109,7 @@ fun ContactsImportScreen(
                 contacts.clear()
                 contacts.addAll(loaded)
             } catch (e: Exception) {
-                errorMessage = e.localizedMessage ?: "Failed to read contacts"
+                errorMessage = context.getString(R.string.error_try_again)
             } finally {
                 isLoading = false
             }
@@ -198,13 +198,10 @@ fun ContactsImportScreen(
                                             snackbarHostState.showSnackbar(successMsg)
                                             onImportFinished()
                                         } else {
-                                            val errorMsg = "Error ${response.code()}: ${response.message()}"
-                                            snackbarHostState.showSnackbar(errorMsg)
+                                            snackbarHostState.showSnackbar(context.getString(R.string.error_try_again))
                                         }
                                     } catch (e: Exception) {
-                                        snackbarHostState.showSnackbar(
-                                            e.localizedMessage ?: "Import failed"
-                                        )
+                                        snackbarHostState.showSnackbar(context.getString(R.string.error_no_internet))
                                     } finally {
                                         isImporting = false
                                     }
@@ -357,7 +354,7 @@ fun ContactsImportScreen(
                             IconButton(onClick = { searchQuery = "" }) {
                                 Icon(
                                     imageVector = Icons.Default.Clear,
-                                    contentDescription = "Clear"
+                                    contentDescription = stringResource(R.string.pin_erase)
                                 )
                             }
                         }

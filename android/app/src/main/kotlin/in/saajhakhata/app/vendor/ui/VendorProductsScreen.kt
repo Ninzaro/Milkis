@@ -61,12 +61,13 @@ import `in`.saajhakhata.app.network.model.CreateItemRequest
 import `in`.saajhakhata.app.network.model.UpdateItemRequest
 import `in`.saajhakhata.app.session.SessionData
 import `in`.saajhakhata.app.session.SessionManager
+import `in`.saajhakhata.app.util.quantityToMilli
+import `in`.saajhakhata.app.util.rupeesToPaise
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,6 +96,8 @@ fun VendorProductsScreen(
             .mapValues { (_, entries) -> entries.sumOf { it.qtyMilli } }
     }
 
+    val savedMessage = stringResource(R.string.product_saved)
+    val needsInternetMessage = stringResource(R.string.product_needs_internet)
     var showAddDialog by remember { mutableStateOf(false) }
     var selectedItemForStock by remember { mutableStateOf<ItemEntity?>(null) }
     var selectedItemForEdit by remember { mutableStateOf<ItemEntity?>(null) }
@@ -136,14 +139,14 @@ fun VendorProductsScreen(
                 ) {
                     Column {
                         Text(
-                            text = "उत्पाद एवं स्टॉक (Products & Stock)",
+                            text = stringResource(R.string.products_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = String.format(Locale.US, "%d active items  •  Live stock tracking", items.size),
+                            text = stringResource(R.string.products_count, items.size),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -181,7 +184,7 @@ fun VendorProductsScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "कोई उत्पाद नहीं मिला। (No products added)",
+                            text = stringResource(R.string.order_no_products),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -229,13 +232,9 @@ fun VendorProductsScreen(
             onDismiss = { showAddDialog = false },
             onProductCreated = { newItem ->
                 scope.launch {
-                    try {
-                        db.itemDao().upsert(newItem)
-                        showAddDialog = false
-                        snackbarHostState.showSnackbar("उत्पाद सफलतापूर्वक जोड़ा गया (Product added)")
-                    } catch (e: Exception) {
-                        snackbarHostState.showSnackbar(e.localizedMessage ?: "Failed to save product")
-                    }
+                    db.itemDao().upsert(newItem)
+                    showAddDialog = false
+                    snackbarHostState.showSnackbar(savedMessage)
                 }
             }
         )
@@ -249,7 +248,7 @@ fun VendorProductsScreen(
                 scope.launch {
                     db.itemDao().updateStock(tenantId, item.id, newStockMilli)
                     selectedItemForStock = null
-                    snackbarHostState.showSnackbar("स्टॉक अपडेट हो गया (Stock updated)")
+                    snackbarHostState.showSnackbar(savedMessage)
                 }
             }
         )
@@ -262,27 +261,21 @@ fun VendorProductsScreen(
             onDismiss = { selectedItemForEdit = null },
             onProductUpdated = { updatedName, newRatePaise ->
                 scope.launch {
-                    try {
-                        db.itemDao().updateDetails(tenantId, item.id, updatedName, newRatePaise)
-                        try {
-                            val api = ApiClient.createItemApiService(sessionManager)
-                            api.updateItem(
-                                id = item.id,
-                                request = UpdateItemRequest(
-                                    name = updatedName,
-                                    step_milli = item.stepMilli,
-                                    max_qty_milli = item.maxQtyMilli ?: 1_000_000_000L,
-                                    default_rate_paise = newRatePaise
-                                )
+                    // The server sets the price of every delivery, so a price only this phone knows would be wrong
+                    val saved = runCatching {
+                        ApiClient.createItemApiService(sessionManager).updateItem(
+                            id = item.id,
+                            request = UpdateItemRequest(
+                                name = updatedName,
+                                step_milli = item.stepMilli,
+                                max_qty_milli = item.maxQtyMilli ?: 1_000_000_000L,
+                                default_rate_paise = newRatePaise
                             )
-                        } catch (_: Exception) {
-                            // Offline fallback
-                        }
-                        selectedItemForEdit = null
-                        snackbarHostState.showSnackbar("उत्पाद विवरण अपडेट हो गया (Product updated)")
-                    } catch (e: Exception) {
-                        snackbarHostState.showSnackbar(e.localizedMessage ?: "Failed to update product")
-                    }
+                        ).isSuccessful
+                    }.getOrDefault(false)
+                    if (saved) db.itemDao().updateDetails(tenantId, item.id, updatedName, newRatePaise)
+                    selectedItemForEdit = null
+                    snackbarHostState.showSnackbar(if (saved) savedMessage else needsInternetMessage)
                 }
             }
         )
@@ -411,7 +404,7 @@ fun ProductItemCard(
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(
-                            text = "दर (Rate)",
+                            text = stringResource(R.string.product_rate_hint),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -485,7 +478,7 @@ fun UpdateStockDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "दैनिक कुल उपलब्ध स्टॉक दर्ज करें (Enter total available stock for today in ${item.unitCode}):",
+                    text = stringResource(R.string.product_stock_today),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -499,7 +492,6 @@ fun UpdateStockDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("त्वरित सेटिंग्स (Quick presets):", style = MaterialTheme.typography.labelSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(20, 30, 50, 100).forEach { preset ->
                         FilterChip(
@@ -514,12 +506,10 @@ fun UpdateStockDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val stockVal = stockInput.toDoubleOrNull() ?: 0.0
-                    val milli = (stockVal * 1000).toLong()
-                    onStockUpdated(maxOf(0L, milli))
+                    onStockUpdated(quantityToMilli(stockInput) ?: 0L)
                 }
             ) {
-                Text("सेव करें (Save Stock)", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.btn_save), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -539,6 +529,8 @@ fun EditProductDialog(
 ) {
     var name by remember { mutableStateOf(item.name) }
     var rateStr by remember { mutableStateOf(String.format(Locale.US, "%.2f", item.defaultRatePaise / 100.0)) }
+    val nameMissing = stringResource(R.string.product_name_missing)
+    val rateMissing = stringResource(R.string.product_rate_missing)
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -562,7 +554,7 @@ fun EditProductDialog(
                 OutlinedTextField(
                     value = rateStr,
                     onValueChange = { rateStr = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("दर / Rate (₹ / ${item.unitCode})") },
+                    label = { Text(stringResource(R.string.product_rate_hint) + " / " + item.unitCode) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -581,22 +573,21 @@ fun EditProductDialog(
             Button(
                 onClick = {
                     val trimmedName = name.trim()
-                    val rateVal = rateStr.toDoubleOrNull()
+                    val ratePaise = rupeesToPaise(rateStr) ?: 0L
 
                     if (trimmedName.isBlank()) {
-                        errorMsg = "उत्पाद का नाम आवश्यक है"
+                        errorMsg = nameMissing
                         return@Button
                     }
-                    if (rateVal == null || rateVal <= 0.0) {
-                        errorMsg = "मान्य दर दर्ज करें"
+                    if (ratePaise <= 0) {
+                        errorMsg = rateMissing
                         return@Button
                     }
 
-                    val ratePaise = (rateVal * 100).toLong()
                     onProductUpdated(trimmedName, ratePaise)
                 }
             ) {
-                Text("अपडेट करें (Update)", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.btn_save), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -622,6 +613,9 @@ fun AddProductDialog(
     var rateStr by remember { mutableStateOf("") }
     var stockStr by remember { mutableStateOf("50") }
     var isSubmitting by remember { mutableStateOf(false) }
+    val nameMissing = stringResource(R.string.product_name_missing)
+    val rateMissing = stringResource(R.string.product_rate_missing)
+    val needsInternet = stringResource(R.string.product_needs_internet)
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val units = listOf("L", "KG", "PKT")
@@ -644,7 +638,7 @@ fun AddProductDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("इकाई (Unit):", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.product_unit), style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     units.forEach { u ->
                         FilterChip(
@@ -658,7 +652,7 @@ fun AddProductDialog(
                 OutlinedTextField(
                     value = rateStr,
                     onValueChange = { rateStr = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("दर / Rate (₹)") },
+                    label = { Text(stringResource(R.string.product_rate_hint)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -667,7 +661,7 @@ fun AddProductDialog(
                 OutlinedTextField(
                     value = stockStr,
                     onValueChange = { stockStr = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("दैनिक स्टॉक / Stock Available") },
+                    label = { Text(stringResource(R.string.product_stock_label)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -686,70 +680,53 @@ fun AddProductDialog(
             Button(
                 onClick = {
                     val trimmedName = name.trim()
-                    val rate = rateStr.toDoubleOrNull()
-                    val stock = stockStr.toDoubleOrNull()
+                    val ratePaise = rupeesToPaise(rateStr) ?: 0L
 
                     if (trimmedName.isBlank()) {
-                        errorMsg = "उत्पाद का नाम आवश्यक है (Name is required)"
+                        errorMsg = nameMissing
                         return@Button
                     }
-                    if (rate == null || rate <= 0) {
-                        errorMsg = "मान्य दर दर्ज करें (Valid rate required)"
+                    if (ratePaise <= 0) {
+                        errorMsg = rateMissing
                         return@Button
                     }
 
-                    val ratePaise = (rate * 100).toLong()
-                    val stockMilli = ((stock ?: 0.0) * 1000).toLong()
+                    val stockMilli = quantityToMilli(stockStr) ?: 0L
+                    val stepMilli = if (unitCode == "PKT") 1000L else 500L // half litres and half kilos, whole packets
                     val sku = trimmedName.lowercase().replace(" ", "_").take(16) + "_" + System.currentTimeMillis().toString().takeLast(4)
 
                     scope.launch {
                         isSubmitting = true
-                        try {
-                            val itemService = ApiClient.createItemApiService(sessionManager)
-                            val resp = itemService.createItem(
+                        // Only the server's id works: deliveries of a product it does not know are refused
+                        val created = runCatching {
+                            ApiClient.createItemApiService(sessionManager).createItem(
                                 CreateItemRequest(
                                     sku = sku,
                                     name = trimmedName,
                                     unit_code = unitCode,
-                                    step_milli = 1000L,
+                                    step_milli = stepMilli,
                                     default_rate_paise = ratePaise
                                 )
-                            )
-
-                            val serverId = if (resp.isSuccessful && resp.body() != null) {
-                                resp.body()!!.id
-                            } else {
-                                UUID.randomUUID().toString()
-                            }
-
-                            val entity = ItemEntity(
-                                id = serverId,
-                                tenantId = tenantId,
-                                sku = sku,
-                                name = trimmedName,
-                                unitCode = unitCode,
-                                stepMilli = 1000L,
-                                defaultRatePaise = ratePaise,
-                                stockQtyMilli = stockMilli,
-                                isActive = true
-                            )
-                            onProductCreated(entity)
-                        } catch (e: Exception) {
-                            val entity = ItemEntity(
-                                id = UUID.randomUUID().toString(),
-                                tenantId = tenantId,
-                                sku = sku,
-                                name = trimmedName,
-                                unitCode = unitCode,
-                                stepMilli = 1000L,
-                                defaultRatePaise = ratePaise,
-                                stockQtyMilli = stockMilli,
-                                isActive = true
-                            )
-                            onProductCreated(entity)
-                        } finally {
-                            isSubmitting = false
+                            ).body()
+                        }.getOrNull()
+                        isSubmitting = false
+                        if (created == null) {
+                            errorMsg = needsInternet
+                            return@launch
                         }
+                        onProductCreated(
+                            ItemEntity(
+                                id = created.id,
+                                tenantId = tenantId,
+                                sku = sku,
+                                name = trimmedName,
+                                unitCode = unitCode,
+                                stepMilli = stepMilli,
+                                defaultRatePaise = ratePaise,
+                                stockQtyMilli = stockMilli,
+                                isActive = true
+                            )
+                        )
                     }
                 },
                 enabled = !isSubmitting
@@ -757,7 +734,7 @@ fun AddProductDialog(
                 if (isSubmitting) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
                 } else {
-                    Text("जोड़ें (Add Product)", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.btn_save), fontWeight = FontWeight.Bold)
                 }
             }
         },

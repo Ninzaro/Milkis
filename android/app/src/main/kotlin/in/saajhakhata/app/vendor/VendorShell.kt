@@ -106,6 +106,7 @@ import `in`.saajhakhata.app.network.model.LinkTargetRequest
 import `in`.saajhakhata.app.network.model.UpdateTenantSettingsRequest
 import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.sync.ui.RefusedChangesCard
+import `in`.saajhakhata.app.ui.LanguageButton
 import `in`.saajhakhata.app.util.IstDate
 import `in`.saajhakhata.app.util.formatMoney
 import `in`.saajhakhata.app.util.formatQuantity
@@ -1819,6 +1820,7 @@ fun VendorSettingsScreen(
     var helpers by remember { mutableStateOf<List<HelperDto>>(emptyList()) }
     var helperCanCash by remember { mutableStateOf(false) }
     val tryAgainMessage = stringResource(R.string.error_try_again)
+    val invalidPhoneMessage = stringResource(R.string.refused_invalid_phone)
     var isLoadingHelpers by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var helperToRevoke by remember { mutableStateOf<HelperDto?>(null) }
@@ -2016,6 +2018,9 @@ fun VendorSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
+        LanguageButton()
+        Spacer(modifier = Modifier.height(8.dp))
+
         // Without a screen lock on the phone, the PIN is always asked
         if (isDeviceSecure(context)) {
             Row(
@@ -2099,7 +2104,7 @@ fun VendorSettingsScreen(
                     enabled = !isSubmitting,
                     onClick = {
                         if (phoneInput.length != 10) {
-                            inviteError = "Enter 10-digit mobile number"
+                            inviteError = invalidPhoneMessage
                             return@Button
                         }
                         isSubmitting = true

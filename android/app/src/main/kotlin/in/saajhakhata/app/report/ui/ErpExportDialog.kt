@@ -1,6 +1,7 @@
 package `in`.saajhakhata.app.report.ui
 
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,7 @@ import `in`.saajhakhata.app.report.StockReportData
 import `in`.saajhakhata.app.report.StockRow
 import `in`.saajhakhata.app.session.SessionData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -75,13 +77,14 @@ enum class ErpReportType {
     KHATA
 }
 
-enum class ErpPeriodFilter(val title: String) {
-    TODAY("Today"),
-    YESTERDAY("Yesterday"),
-    THIS_WEEK("This Week"),
-    THIS_MONTH("This Month"),
-    LAST_MONTH("Last Month"),
-    ALL_TIME("All Time")
+/** [title] goes into the exported file, [label] is on screen. */
+enum class ErpPeriodFilter(val title: String, @StringRes val label: Int) {
+    TODAY("Today", R.string.filter_today),
+    YESTERDAY("Yesterday", R.string.filter_yesterday),
+    THIS_WEEK("This Week", R.string.filter_this_week),
+    THIS_MONTH("This Month", R.string.filter_this_month),
+    LAST_MONTH("Last Month", R.string.filter_last_month),
+    ALL_TIME("All Time", R.string.filter_all_time)
 }
 
 enum class ErpExportFormat(val title: String, val extensionOrDesc: String) {
@@ -176,11 +179,11 @@ fun ErpExportDialog(
                         val topItemEntry = entries.groupBy { it.itemId }
                             .maxByOrNull { it.value.sumOf { entry -> entry.amountPaise } }
                         if (topItemEntry != null) {
-                            val topName = items[topItemEntry.key]?.name ?: "Item"
+                            val topName = items[topItemEntry.key]?.name.orEmpty()
                             val topTotal = topItemEntry.value.sumOf { it.amountPaise }
-                            previewInsight = "Top Revenue Product: $topName (${ReportExporter.formatMoney(topTotal)})"
+                            previewInsight = context.getString(R.string.report_top_product, topName, ReportExporter.formatMoney(topTotal))
                         } else {
-                            previewInsight = "No sales recorded for this timeframe"
+                            previewInsight = context.getString(R.string.report_no_sales)
                         }
                     }
                     ErpReportType.STOCK -> {
@@ -196,28 +199,20 @@ fun ErpExportDialog(
                         previewStockValuation = totalVal
                         previewStockCount = items.size
                         previewInsight = if (lowStock > 0) {
-                            "⚠️ $lowStock item(s) have low stock (<= 5 units)"
+                            context.getString(R.string.report_low_stock, lowStock)
                         } else {
-                            "✅ Healthy inventory levels across all catalog products"
+                            context.getString(R.string.report_stock_fine)
                         }
                     }
                     ErpReportType.KHATA -> {
-                        val billed = db.ledgerEntryDao().getAllDebtorBilledTotals(tenantId).associate { it.debtor_id to it.total_billed_paise }
-                        val paid = db.paymentDao().getAllDebtorPaidTotals(tenantId).associate { it.debtor_id to it.total_paid_paise }
-                        val debtors = db.debtorDao().getActiveDebtors(tenantId)
-                        var totalDue = 0L
-                        var debtorsWithDue = 0
-                        for (d in debtors) {
-                            val due = maxOf(0L, (billed[d.id] ?: 0L) - (paid[d.id] ?: 0L))
-                            totalDue += due
-                            if (due > 0) debtorsWithDue++
-                        }
-                        previewKhataDue = totalDue
-                        previewKhataCustomerCount = debtors.size
+                        val dues = db.debtorDao().observeDues(tenantId).first().map { maxOf(0L, it.due_paise) }
+                        val debtorsWithDue = dues.count { it > 0 }
+                        previewKhataDue = dues.sum()
+                        previewKhataCustomerCount = dues.size
                         previewInsight = if (debtorsWithDue > 0) {
-                            "$debtorsWithDue of ${debtors.size} customers have pending balance"
+                            context.getString(R.string.report_customers_due, debtorsWithDue, dues.size)
                         } else {
-                            "🎉 All active customer balances are completely clear!"
+                            context.getString(R.string.collect_empty)
                         }
                     }
                 }
@@ -422,7 +417,7 @@ fun ErpExportDialog(
             } catch (e: Exception) {
                 android.util.Log.e("ErpExport", "Export execution error", e)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Error generating report: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, R.string.error_try_again, Toast.LENGTH_SHORT).show()
                 }
             } finally {
                 isGenerating = false
@@ -466,7 +461,7 @@ fun ErpExportDialog(
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.btn_close))
                     }
                 }
 
@@ -480,7 +475,7 @@ fun ErpExportDialog(
                 ) {
                     // 1. Report Type Selection
                     Text(
-                        text = "1. Report Type",
+                        text = stringResource(R.string.report_which),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -510,7 +505,7 @@ fun ErpExportDialog(
                     // 2. Period Filter (Only for Sales)
                     if (selectedReportType == ErpReportType.SALES) {
                         Text(
-                            text = "2. Reporting Period",
+                            text = stringResource(R.string.report_period),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -523,7 +518,7 @@ fun ErpExportDialog(
                                 FilterChip(
                                     selected = selectedPeriod == period,
                                     onClick = { selectedPeriod = period },
-                                    label = { Text(period.title) }
+                                    label = { Text(stringResource(period.label)) }
                                 )
                             }
                         }
@@ -531,7 +526,7 @@ fun ErpExportDialog(
 
                     // 3. Export Format
                     Text(
-                        text = if (selectedReportType == ErpReportType.SALES) "3. Export Format" else "2. Export Format",
+                        text = stringResource(R.string.report_format),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -573,7 +568,7 @@ fun ErpExportDialog(
 
                     // 4. Preview & Live Insight Card
                     Text(
-                        text = "Report Summary Preview",
+                        text = stringResource(R.string.report_preview),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -597,7 +592,7 @@ fun ErpExportDialog(
                                             Text(ReportExporter.formatMoney(previewSalesTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text("Orders Count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(stringResource(R.string.order_history), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text("$previewSalesCount", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                         }
                                     }
@@ -612,7 +607,7 @@ fun ErpExportDialog(
                                             Text(ReportExporter.formatMoney(previewStockValuation), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text("Catalog Items", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(stringResource(R.string.tab_products), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text("$previewStockCount", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                         }
                                     }
@@ -627,7 +622,7 @@ fun ErpExportDialog(
                                             Text(ReportExporter.formatMoney(previewKhataDue), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text("Active Customers", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(stringResource(R.string.order_customer), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text("$previewKhataCustomerCount", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                         }
                                     }

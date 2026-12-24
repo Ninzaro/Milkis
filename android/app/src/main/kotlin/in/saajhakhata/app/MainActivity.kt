@@ -1,6 +1,7 @@
 package `in`.saajhakhata.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -47,6 +48,7 @@ import `in`.saajhakhata.app.role.RoleSwitcherBottomSheet
 import `in`.saajhakhata.app.security.AppLockGate
 import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.sync.SyncWorker
+import `in`.saajhakhata.app.ui.AppLanguage
 import `in`.saajhakhata.app.vendor.VendorShell
 import `in`.saajhakhata.core.design.theme.SaajhaKhataTheme
 import kotlinx.coroutines.launch
@@ -56,6 +58,8 @@ class MainActivity : FragmentActivity() {
 
     /** The code of a login link that was just opened, until it is handled. */
     private var openedLink by mutableStateOf<String?>(null)
+
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

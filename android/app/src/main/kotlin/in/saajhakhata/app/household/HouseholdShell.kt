@@ -65,6 +65,7 @@ import `in`.saajhakhata.app.sync.SyncEngine
 import `in`.saajhakhata.app.sync.SyncWorker
 import `in`.saajhakhata.app.sync.ui.RefusedChangesCard
 import `in`.saajhakhata.app.ui.DateField
+import `in`.saajhakhata.app.ui.LanguageButton
 import `in`.saajhakhata.app.util.IstDate
 import `in`.saajhakhata.app.util.formatMoney
 import `in`.saajhakhata.app.util.formatQuantity
@@ -179,6 +180,8 @@ fun HouseholdShell(
                             )
                         }
                     }
+
+                    LanguageButton()
 
                     IconButton(onClick = onLogout) {
                         Icon(

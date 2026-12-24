@@ -74,6 +74,7 @@ import `in`.saajhakhata.app.sync.SyncWorker
 import `in`.saajhakhata.app.util.MoneyMath
 import `in`.saajhakhata.app.util.formatMoney
 import `in`.saajhakhata.app.util.formatQuantity
+import `in`.saajhakhata.app.util.quantityToMilli
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -164,9 +165,8 @@ fun VendorOrderScreen(
         for (itemId in selectedItemIds) {
             val item = activeItems.firstOrNull { it.id == itemId } ?: continue
             val qtyText = quantityInputs[itemId] ?: ""
-            val qtyDouble = qtyText.toDoubleOrNull() ?: 0.0
-            if (qtyDouble > 0.0) {
-                val qtyMilli = (qtyDouble * 1000).toLong()
+            val qtyMilli = quantityToMilli(qtyText) ?: 0L
+            if (qtyMilli > 0) {
                 total += MoneyMath.amountPaise(qtyMilli, item.defaultRatePaise)
             }
         }
@@ -585,7 +585,7 @@ fun VendorOrderScreen(
                             val currentQtyText = quantityInputs[itemId] ?: "1.0"
                             val currentQty = currentQtyText.toDoubleOrNull() ?: 0.0
                             val stepUnits = item.stepMilli / 1000.0
-                            val lineTotalPaise = MoneyMath.amountPaise((currentQty * 1000).toLong(), item.defaultRatePaise)
+                            val lineTotalPaise = MoneyMath.amountPaise(quantityToMilli(currentQtyText) ?: 0L, item.defaultRatePaise)
 
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -819,10 +819,8 @@ fun VendorOrderScreen(
                                         for (itemId in selectedItemIds) {
                                             val item = activeItems.firstOrNull { it.id == itemId } ?: continue
                                             val qtyText = quantityInputs[itemId] ?: ""
-                                            val qtyDouble = qtyText.toDoubleOrNull() ?: 0.0
-                                            if (qtyDouble <= 0.0) continue
-
-                                            val qtyMilli = (qtyDouble * 1000).toLong()
+                                            val qtyMilli = quantityToMilli(qtyText) ?: 0L
+                                            if (qtyMilli <= 0) continue
 
                                             // Check existing entry for today to calculate stock delta accurately
                                             val prevEntry = db.ledgerEntryDao().findLiveByDebtorItemAndDate(
