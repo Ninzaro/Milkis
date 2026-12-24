@@ -44,6 +44,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.testcontainers.containers.PostgreSQLContainer
 
 /**
@@ -280,6 +281,77 @@ class RealDatabaseFlowTest {
         assertThat(snapshot["entries"].map { it["confirm_state"].asText() }).containsOnly("VOIDED")
 
         assertThat(push(newHome(id = UuidV7.newId())).single()["result"].asText()).isEqualTo("APPLIED")
+    }
+
+    private fun holiday(from: LocalDate, to: LocalDate, home: UUID = debtorId) =
+        mutation("SKIP_UPSERT", mapOf("debtor_id" to home, "from_date" to from, "to_date" to to, "note" to ""), date = from)
+
+    private fun order(day: LocalDate, qtyMilli: Long) = mutation(
+        "INTENT_UPSERT",
+        mapOf("debtor_id" to debtorId, "item_id" to milkId, "service_date" to day, "qty_milli" to qtyMilli), date = day
+    )
+
+    @Test
+    fun `a home's holiday and order reach the dairy's phones and can be taken back`() {
+        val neighbour = UuidV7.newId()
+        push(newHome(), newHome(neighbour, nextPhone()))
+        val household = login(homePhone)["access_token"].asText()
+        val tomorrow = today.plusDays(1)
+        val before = tenants.findById(tenantId).get().syncRev
+
+        val trip = holiday(tomorrow, today.plusDays(4))
+        val sent = push(trip, order(tomorrow, 1000), order(tomorrow, 2500), token = household)
+        assertThat(sent.map { it["result"].asText() }).containsOnly("APPLIED")
+        // Under the id the phone gave it, so the phone does not show the holiday twice
+        assertThat(sent.first()["server_id"].asText()).isEqualTo(trip["client_uuid"].toString())
+
+        val events = call(get("/v1/sync/pull?since_rev=$before"), ownerToken)["events"].toList()
+        val skip = events.single { it["op"].asText() == "UPSERT_SKIP" }["payload"]
+        assertThat(skip["debtor_id"].asText()).isEqualTo(debtorId.toString())
+        assertThat(skip["from_date"].asText()).isEqualTo(tomorrow.toString())
+        assertThat(skip["to_date"].asText()).isEqualTo(today.plusDays(4).toString())
+        assertThat(events.last { it["op"].asText() == "UPSERT_INTENT" }["payload"]["qty_milli"].asLong()).isEqualTo(2500)
+
+        // A phone that starts fresh gets them too, but a neighbour's holiday is nobody else's business
+        push(holiday(tomorrow, tomorrow, neighbour))
+        val dairy = call(get("/v1/sync/snapshot"), ownerToken)
+        assertThat(dairy["skips"]).hasSize(2)
+        assertThat(dairy["intents"].single()["qty_milli"].asLong()).isEqualTo(2500)
+        assertThat(call(get("/v1/sync/snapshot"), household)["skips"].single()["id"].asText())
+            .isEqualTo(trip["client_uuid"].toString())
+
+        // Taken back
+        val after = tenants.findById(tenantId).get().syncRev
+        val undo = push(
+            mutation("SKIP_DELETE", mapOf("debtor_id" to debtorId, "skip_id" to trip["client_uuid"])),
+            mutation("INTENT_DELETE", mapOf("debtor_id" to debtorId, "item_id" to milkId, "service_date" to tomorrow)),
+            token = household
+        )
+        assertThat(undo.map { it["result"].asText() }).containsOnly("APPLIED")
+        assertThat(call(get("/v1/sync/pull?since_rev=$after"), ownerToken)["events"].map { it["op"].asText() })
+            .containsExactly("DELETE_SKIP", "DELETE_INTENT")
+
+        // A home cannot end its neighbour's holiday, even by claiming it is its own
+        val foreign = call(get("/v1/sync/snapshot"), ownerToken)["skips"].single()["id"].asText()
+        val theft = push(mutation("SKIP_DELETE", mapOf("debtor_id" to debtorId, "skip_id" to foreign)), token = household)
+        assertThat(theft.single()["error_code"].asText()).isEqualTo("FORBIDDEN")
+    }
+
+    @Test
+    fun `a new price and a new product reach every phone of the dairy`() {
+        push(newHome())
+        val household = login(homePhone)["access_token"].asText()
+        val before = tenants.findById(tenantId).get().syncRev
+        call(put("/v1/items/$milkId"), ownerToken, mapOf("name" to "Milk", "step_milli" to 500, "default_rate_paise" to 6600))
+        call(
+            post("/v1/items"), ownerToken,
+            mapOf("sku" to "ghee", "name" to "Ghee", "unit_code" to "kg", "step_milli" to 500, "default_rate_paise" to 70000),
+            expect = 201
+        )
+        for (token in listOf(helperToken(), household)) {
+            val items = call(get("/v1/sync/pull?since_rev=$before"), token)["events"].filter { it["op"].asText() == "UPSERT_ITEM" }
+            assertThat(items.map { it["payload"]["default_rate_paise"].asLong() }).containsExactly(6600, 70000)
+        }
     }
 
     @Test

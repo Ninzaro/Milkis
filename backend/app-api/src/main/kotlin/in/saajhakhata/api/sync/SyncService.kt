@@ -163,6 +163,8 @@ class SyncService(
                     "INTENT_UPSERT" -> processIntentUpsert(
                         tenantId, user, userRole, mutation, nowInstant
                     )
+                    "SKIP_DELETE" -> processSkipDelete(tenantId, user, userRole, mutation, nowInstant)
+                    "INTENT_DELETE" -> processIntentDelete(tenantId, user, userRole, mutation, nowInstant)
                     "PAYMENT_CASH" -> processPaymentCash(
                         tenantId, user, userRole, mutation, nowInstant
                     )
@@ -828,7 +830,7 @@ class SyncService(
         }
 
         val skip = SkipWindowEntity(
-            id = UuidV7.newId(),
+            id = mutation.client_uuid, // the phone already shows it under this id
             tenantId = tenantId,
             debtorId = payload.debtor_id,
             fromDate = payload.from_date,
@@ -849,6 +851,65 @@ class SyncService(
             result = "APPLIED",
             server_id = skip.id
         )
+    }
+
+    private fun mayChangePlans(user: AuthenticatedUser, userRole: String, tenantId: UUID, debtorId: UUID): Boolean =
+        userRole != "HOUSEHOLD" ||
+            user.roles.firstOrNull { it.tenant_id == tenantId.toString() }?.debtor_id == debtorId.toString()
+
+    /** Ends a holiday early. Deleting one that is already gone is fine. */
+    private fun processSkipDelete(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, SkipDeletePayload::class.java)
+        } catch (e: Exception) {
+            return reject(tenantId, mutation, "INVALID_PAYLOAD", "Failed to parse SkipDeletePayload")
+        }
+        val skip = skipWindowRepository?.findByTenantIdAndId(tenantId, payload.skip_id)
+        if (!mayChangePlans(user, userRole, tenantId, skip?.debtorId ?: payload.debtor_id)) {
+            return reject(tenantId, mutation, "FORBIDDEN", "Cross-debtor skip window deletion forbidden")
+        }
+        if (skip != null) {
+            skipWindowRepository?.delete(skip)
+            val rev = tenantRepository.incrementSyncRev(tenantId)
+            insertSyncEventSafe(tenantId, rev, skip.debtorId, "DEBTOR", "DELETE_SKIP", skip.id, skip, nowInstant)
+        }
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", payload.skip_id)
+        return MutationResult(client_uuid = mutation.client_uuid, result = "APPLIED", server_id = payload.skip_id)
+    }
+
+    /** Takes back what a home asked for on one day, so its usual quantity counts again. */
+    private fun processIntentDelete(
+        tenantId: UUID,
+        user: AuthenticatedUser,
+        userRole: String,
+        mutation: MutationDto,
+        nowInstant: Instant
+    ): MutationResult {
+        val payload = try {
+            objectMapper.treeToValue(mutation.payload, IntentDeletePayload::class.java)
+        } catch (e: Exception) {
+            return reject(tenantId, mutation, "INVALID_PAYLOAD", "Failed to parse IntentDeletePayload")
+        }
+        if (!mayChangePlans(user, userRole, tenantId, payload.debtor_id)) {
+            return reject(tenantId, mutation, "FORBIDDEN", "Cross-debtor intent deletion forbidden")
+        }
+        val intent = intentRepository?.findByTenantIdAndDebtorIdAndItemIdAndServiceDate(
+            tenantId, payload.debtor_id, payload.item_id, payload.service_date
+        )
+        if (intent != null) {
+            intentRepository?.delete(intent)
+            val rev = tenantRepository.incrementSyncRev(tenantId)
+            insertSyncEventSafe(tenantId, rev, intent.debtorId, "DEBTOR", "DELETE_INTENT", intent.id, intent, nowInstant)
+        }
+        val serverId = intent?.id ?: mutation.client_uuid
+        mutationAckRepository.updateResult(tenantId, mutation.client_uuid, "APPLIED", serverId)
+        return MutationResult(client_uuid = mutation.client_uuid, result = "APPLIED", server_id = serverId)
     }
 
     private fun processIntentUpsert(
@@ -1022,6 +1083,14 @@ class SyncService(
             )
         }
 
+        fun isVisible(debtorId: UUID) = userRole != "HOUSEHOLD" || debtorId == ownDebtorId
+        val skips = skipWindowRepository?.findAllByTenantIdAndToDateGreaterThanEqual(tenantId, todayIst).orEmpty()
+            .filter { isVisible(it.debtorId) }
+            .map { SkipSnapshotDto(it.id, it.debtorId, it.fromDate, it.toDate, it.note) }
+        val intents = intentRepository?.findAllByTenantIdAndServiceDateGreaterThanEqual(tenantId, todayIst).orEmpty()
+            .filter { isVisible(it.debtorId) }
+            .map { IntentSnapshotDto(it.id, it.debtorId, it.itemId, it.serviceDate, it.qtyMilli) }
+
         return SnapshotResponse(
             tenant_id = tenantId,
             sync_rev = tenant.syncRev,
@@ -1030,7 +1099,9 @@ class SyncService(
             items = items,
             debtors = debtors,
             entries = entries,
-            payments = payments
+            payments = payments,
+            skips = skips,
+            intents = intents
         )
     }
 

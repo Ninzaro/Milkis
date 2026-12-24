@@ -19,7 +19,7 @@ spring:
       port: ${SPRING_REDIS_PORT:6379}
 
 server:
-  port: 8080
+  port: ${PORT:8080} # most hosting services choose the port
 
 management:
   endpoints:

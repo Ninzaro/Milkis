@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
@@ -28,6 +29,10 @@ class SyncNotifier(
 ) {
     private val log = LoggerFactory.getLogger(SyncNotifier::class.java)
     private val istZone = ZoneId.of("Asia/Kolkata")
+
+    private companion object {
+        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
+    }
 
     fun afterPush(
         tenantId: UUID,
@@ -85,6 +90,18 @@ class SyncNotifier(
                 push.sendHelperVoidAlert(
                     tenantId, debtor.name, quantity(tenantId, entry.itemId, entry.qtyMilli), entry.serviceDate.toString()
                 )
+            }
+            "SKIP_UPSERT", "INTENT_UPSERT" -> if (userRole == "HOUSEHOLD") {
+                val debtorId = UUID.fromString(mutation.payload["debtor_id"].asText())
+                val debtor = debtorRepository.findByTenantIdAndId(tenantId, debtorId) ?: return
+                fun date(key: String) = LocalDate.parse(mutation.payload[key].asText()).format(DAY)
+                val text = if (mutation.mutation_type == "SKIP_UPSERT") {
+                    "छुट्टी: ${date("from_date")} से ${date("to_date")}"
+                } else {
+                    val itemId = UUID.fromString(mutation.payload["item_id"].asText())
+                    "${date("service_date")}: ${quantity(tenantId, itemId, mutation.payload["qty_milli"].asLong())}"
+                }
+                push.sendHomePlanAlert(tenantId, debtor.name, text)
             }
             "PAYMENT_CASH" -> {
                 val debtorId = UUID.fromString(mutation.payload["debtor_id"].asText())

@@ -778,11 +778,13 @@ interface IntentRepository : CrudRepository<IntentEntity, UUID> {
 
     fun findAllByTenantIdAndDebtorId(tenantId: UUID, debtorId: UUID): List<IntentEntity>
     fun findAllByTenantIdAndServiceDate(tenantId: UUID, serviceDate: LocalDate): List<IntentEntity>
+    fun findAllByTenantIdAndServiceDateGreaterThanEqual(tenantId: UUID, serviceDate: LocalDate): List<IntentEntity>
 }
 
 @Repository
 interface SkipWindowRepository : CrudRepository<SkipWindowEntity, UUID> {
     fun findAllByTenantIdAndDebtorId(tenantId: UUID, debtorId: UUID): List<SkipWindowEntity>
+    fun findAllByTenantIdAndToDateGreaterThanEqual(tenantId: UUID, date: LocalDate): List<SkipWindowEntity>
 
     @Query("""
         SELECT * FROM skip_window 

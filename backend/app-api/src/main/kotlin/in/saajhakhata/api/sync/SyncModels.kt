@@ -89,6 +89,17 @@ data class SkipUpsertPayload(
     val note: String? = null
 )
 
+data class SkipDeletePayload(
+    val debtor_id: UUID,
+    val skip_id: UUID
+)
+
+data class IntentDeletePayload(
+    val debtor_id: UUID,
+    val item_id: UUID,
+    val service_date: LocalDate
+)
+
 data class IntentUpsertPayload(
     val debtor_id: UUID,
     val item_id: UUID,
@@ -162,5 +173,25 @@ data class SnapshotResponse(
     val items: List<ItemSnapshotDto>,
     val debtors: List<DebtorSnapshotDto>,
     val entries: List<EntrySnapshotDto>,
-    val payments: List<PaymentSnapshotDto>
+    val payments: List<PaymentSnapshotDto>,
+    val skips: List<SkipSnapshotDto>,
+    val intents: List<IntentSnapshotDto>
+)
+
+/** A holiday: no delivery from from_date to to_date. */
+data class SkipSnapshotDto(
+    val id: UUID,
+    val debtor_id: UUID,
+    val from_date: LocalDate,
+    val to_date: LocalDate,
+    val note: String?
+)
+
+/** What a home wants on one day, instead of its usual quantity. */
+data class IntentSnapshotDto(
+    val id: UUID,
+    val debtor_id: UUID,
+    val item_id: UUID,
+    val service_date: LocalDate,
+    val qty_milli: Long
 )

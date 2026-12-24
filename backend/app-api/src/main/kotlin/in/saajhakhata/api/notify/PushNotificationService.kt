@@ -209,6 +209,23 @@ class PushNotificationService(
         }
     }
 
+    /** A home takes a holiday or asks for a different quantity: the owner is told, to buy the right amount of milk. */
+    fun sendHomePlanAlert(tenantId: UUID, debtorName: String, text: String) {
+        val ownerUserIds = membershipRepository.findAllByTenantIdAndRole(tenantId, "OWNER").mapNotNull { it.userId }
+        if (ownerUserIds.isEmpty()) return
+
+        for (t in tokenRepository.findAllByUserIdIn(ownerUserIds)) {
+            fcmClient.send(
+                PushMessage(
+                    targetToken = t.fcmToken,
+                    title = debtorName,
+                    body = text,
+                    data = mapOf("type" to "HOME_PLAN", "tenant_id" to tenantId.toString())
+                )
+            )
+        }
+    }
+
     /**
      * Payment POSTED receipt (§16):
      * Household receives FCM receipt (or WA if no token).

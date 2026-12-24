@@ -1,8 +1,12 @@
 package `in`.saajhakhata.api.item
 
+import com.fasterxml.jackson.databind.ObjectMapper
+import `in`.saajhakhata.api.sync.ItemSnapshotDto
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.entity.ItemEntity
 import `in`.saajhakhata.persist.repository.ItemRepository
+import `in`.saajhakhata.persist.repository.SyncEventRepository
+import `in`.saajhakhata.persist.repository.TenantRepository
 import `in`.saajhakhata.security.guard.RoleGuard
 import `in`.saajhakhata.security.tenant.TenantContextHolder
 import jakarta.validation.Valid
@@ -68,7 +72,10 @@ data class UpdateItemRequest(
 @RequestMapping("/v1/items")
 class ItemController(
     private val itemRepository: ItemRepository,
-    private val roleGuard: RoleGuard
+    private val roleGuard: RoleGuard,
+    private val tenantRepository: TenantRepository,
+    private val syncEventRepository: SyncEventRepository,
+    private val objectMapper: ObjectMapper
 ) {
 
     @GetMapping
@@ -125,6 +132,7 @@ class ItemController(
                 createdAt = now,
                 updatedAt = now
             )
+        tellPhones(saved)
         return ResponseEntity.status(HttpStatus.CREATED).body(saved.toResponse())
     }
 
@@ -151,7 +159,31 @@ class ItemController(
             updatedAt = now
         )
         val saved = itemRepository.save(updated)
+        tellPhones(saved)
         return ResponseEntity.ok(saved.toResponse())
+    }
+
+    /** Every phone of the dairy keeps its own copy of the products and prices. */
+    private fun tellPhones(item: ItemEntity) {
+        val payload = ItemSnapshotDto(
+            id = item.id,
+            sku = item.sku,
+            name = item.name,
+            unit_code = item.unitCode,
+            step_milli = item.stepMilli,
+            max_qty_milli = item.maxQtyMilli,
+            default_rate_paise = item.defaultRatePaise
+        )
+        syncEventRepository.insertSyncEvent(
+            tenantId = item.tenantId,
+            rev = tenantRepository.incrementSyncRev(item.tenantId),
+            debtorId = null,
+            visibility = "TENANT",
+            op = "UPSERT_ITEM",
+            rowPk = item.id,
+            payload = objectMapper.writeValueAsString(payload),
+            createdAt = item.updatedAt
+        )
     }
 
     private fun ItemEntity.toResponse() = ItemResponse(
