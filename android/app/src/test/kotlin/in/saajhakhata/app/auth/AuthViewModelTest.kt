@@ -1,11 +1,14 @@
 package `in`.saajhakhata.app.auth
 
+import `in`.saajhakhata.app.R
 import `in`.saajhakhata.app.network.api.AuthApiService
-import `in`.saajhakhata.app.network.model.MeResponse
-import `in`.saajhakhata.app.network.model.OtpStartRequest
-import `in`.saajhakhata.app.network.model.OtpStartResponse
-import `in`.saajhakhata.app.network.model.OtpVerifyRequest
+import `in`.saajhakhata.app.network.model.AcceptLinkRequest
+import `in`.saajhakhata.app.network.model.FirebaseVerifyRequest
+import `in`.saajhakhata.app.network.model.JoinedResponse
+import `in`.saajhakhata.app.network.model.RedeemLinkRequest
+import `in`.saajhakhata.app.network.model.RefreshRequest
 import `in`.saajhakhata.app.network.model.RoleClaimDto
+import `in`.saajhakhata.app.network.model.TenantResponse
 import `in`.saajhakhata.app.network.model.TokenResponse
 import `in`.saajhakhata.app.session.SessionData
 import `in`.saajhakhata.app.session.SessionManager
@@ -13,6 +16,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,9 +28,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import retrofit2.Response
@@ -34,213 +36,135 @@ import retrofit2.Response
 @OptIn(ExperimentalCoroutinesApi::class)
 class AuthViewModelTest {
 
-    private val testDispatcher = StandardTestDispatcher()
-    private val authApiService = mockk<AuthApiService>()
-    private val sessionManager = mockk<SessionManager>(relaxed = true)
-
+    private val dispatcher = StandardTestDispatcher()
+    private val api = mockk<AuthApiService>()
+    private val sessions = mockk<SessionManager>(relaxed = true)
     private lateinit var viewModel: AuthViewModel
+
+    private val owner = RoleClaimDto("dairy-1", "OWNER")
+    private val home = RoleClaimDto("dairy-2", "HOUSEHOLD", "home-1")
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(testDispatcher)
-        every { sessionManager.getDeviceId() } returns "test-device-uuid"
-        every { sessionManager.getSession() } returns SessionData(deviceId = "test-device-uuid")
-        viewModel = AuthViewModel(authApiService, sessionManager)
+        Dispatchers.setMain(dispatcher)
+        every { sessions.getDeviceId() } returns "device-1"
+        every { sessions.getRefreshToken() } returns "refresh-1"
+        loggedIn(false)
+        viewModel = AuthViewModel(api, sessions)
     }
 
     @After
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun loggedIn(yes: Boolean) = every { sessions.getSession() } returns
+        SessionData(deviceId = "device-1", accessToken = "a".takeIf { yes }, refreshToken = "r".takeIf { yes })
+
+    private fun <T> refused(code: Int): Response<T> = Response.error(code, "{}".toResponseBody())
 
     @Test
-    fun `phone number filtering and validation`() {
-        // Non-digits are stripped
-        viewModel.onPhoneChanged("98a-76 54 321")
-        assertEquals("987654321", viewModel.uiState.value.phone)
-        assertFalse(viewModel.uiState.value.isPhoneValid)
+    fun `an owner with a dairy goes straight to it, not to a home he also has`() = runTest(dispatcher) {
+        coEvery { api.verifyFirebaseToken(FirebaseVerifyRequest("google", "device-1")) } returns
+            Response.success(TokenResponse("access", "refresh", roles = listOf(home, owner)))
 
-        // Valid 10-digit starting with 6-9
-        viewModel.onPhoneChanged("9876543210")
-        assertEquals("9876543210", viewModel.uiState.value.phone)
-        assertEquals("+919876543210", viewModel.uiState.value.e164Phone)
-        assertTrue(viewModel.uiState.value.isPhoneValid)
-
-        // Invalid: Starts with 5
-        viewModel.onPhoneChanged("5876543210")
-        assertFalse(viewModel.uiState.value.isPhoneValid)
-    }
-
-    @Test
-    fun `sendOtp success updates screen to OtpVerify and sets timer`() = runTest(testDispatcher) {
-        viewModel.onPhoneChanged("9876543210")
-
-        coEvery {
-            authApiService.startOtp(
-                OtpStartRequest(phone = "+919876543210", device_id = "test-device-uuid")
-            )
-        } returns Response.success(OtpStartResponse(status = "OTP_SENT", retry_after_seconds = 30))
-
-        viewModel.sendOtp()
-        testScheduler.runCurrent()
-
-        val state = viewModel.uiState.value
-        assertEquals(AuthScreen.OtpVerify, state.currentScreen)
-        assertTrue(state.isOtpSent)
-        assertEquals(30, state.retryAfterSeconds)
-        assertNull(state.errorMessage)
-
-        // Advance 5 seconds of countdown
-        testScheduler.advanceTimeBy(5000)
-        testScheduler.runCurrent()
-        assertEquals(25, viewModel.uiState.value.retryAfterSeconds)
-    }
-
-    @Test
-    fun `sendOtp rate limited sets error message`() = runTest(testDispatcher) {
-        viewModel.onPhoneChanged("9876543210")
-
-        coEvery {
-            authApiService.startOtp(any())
-        } returns Response.error(429, "{\"error\":\"RATE_LIMITED\"}".toResponseBody())
-
-        viewModel.sendOtp()
+        viewModel.onGoogleSignIn("google", "Ramesh")
         advanceUntilIdle()
 
-        val state = viewModel.uiState.value
-        assertEquals(AuthScreen.PhoneInput, state.currentScreen)
-        assertFalse(state.isOtpSent)
-        assertNotNull(state.errorMessage)
-        assertTrue(state.errorMessage!!.contains("Too many OTP requests"))
+        coVerify { sessions.saveTokens("access", "refresh", listOf(home, owner)) }
+        coVerify { sessions.setActiveRoleAndTenant("OWNER", "dairy-1", null) }
+        assertNull(viewModel.uiState.value.error)
     }
 
     @Test
-    fun `verifyOtp success saves tokens and fetches me profile`() = runTest(testDispatcher) {
-        viewModel.onPhoneChanged("9876543210")
-        viewModel.onOtpChanged("123456")
+    fun `a new owner is asked for the dairy's name and nothing is invented for him`() = runTest(dispatcher) {
+        coEvery { api.verifyFirebaseToken(any()) } returns Response.success(TokenResponse("access", "refresh"))
 
-        val tokenResp = TokenResponse(
-            access_token = "mock-access-token",
-            refresh_token = "mock-refresh-token",
-            roles = listOf(RoleClaimDto(tenant_id = "tenant-1", role = "OWNER"))
-        )
-        val meResp = MeResponse(
-            user_id = "user-1",
-            phone = "+919876543210",
-            roles = listOf(RoleClaimDto(tenant_id = "tenant-1", role = "OWNER"))
-        )
-
-        coEvery {
-            authApiService.verifyOtp(
-                OtpVerifyRequest(phone = "+919876543210", otp = "123456", device_id = "test-device-uuid")
-            )
-        } returns Response.success(tokenResp)
-
-        coEvery { authApiService.getMe() } returns Response.success(meResp)
-
-        var onSuccessCalled = false
-        viewModel.verifyOtp {
-            onSuccessCalled = true
-        }
+        viewModel.onGoogleSignIn("google", "Ramesh")
         advanceUntilIdle()
 
-        assertTrue(onSuccessCalled)
-        assertTrue(viewModel.uiState.value.isAuthenticated)
-        assertNull(viewModel.uiState.value.errorMessage)
-
-        coVerify {
-            sessionManager.saveTokens(
-                accessToken = "mock-access-token",
-                refreshToken = "mock-refresh-token",
-                roles = tokenResp.roles
-            )
-        }
-        coVerify {
-            sessionManager.saveUserProfile(
-                userId = "user-1",
-                phone = "+919876543210",
-                roles = meResp.roles
-            )
-        }
+        assertEquals("Ramesh", viewModel.uiState.value.ownerName)
+        coVerify(exactly = 0) { api.createTenant(any()) }
+        coVerify(exactly = 0) { sessions.setActiveRoleAndTenant(any(), any(), any()) }
     }
 
     @Test
-    fun `verifyOtp failure displays error message`() = runTest(testDispatcher) {
-        viewModel.onPhoneChanged("9876543210")
-        viewModel.onOtpChanged("000000")
-
-        coEvery {
-            authApiService.verifyOtp(any())
-        } returns Response.error(401, "{\"error\":\"INVALID_OTP\"}".toResponseBody())
-
-        viewModel.verifyOtp()
+    fun `a refused google login and a missing connection are told apart`() = runTest(dispatcher) {
+        coEvery { api.verifyFirebaseToken(any()) } returns refused(401)
+        viewModel.onGoogleSignIn("google", null)
         advanceUntilIdle()
+        assertEquals(R.string.error_google_login, viewModel.uiState.value.error)
+        coVerify(exactly = 0) { sessions.saveTokens(any(), any(), any()) }
 
-        assertFalse(viewModel.uiState.value.isAuthenticated)
-        assertNotNull(viewModel.uiState.value.errorMessage)
-        assertTrue(viewModel.uiState.value.errorMessage!!.contains("Invalid OTP"))
+        coEvery { api.verifyFirebaseToken(any()) } throws IOException()
+        viewModel.onGoogleSignIn("google", null)
+        advanceUntilIdle()
+        assertEquals(R.string.error_no_internet, viewModel.uiState.value.error)
+        assertFalse(viewModel.uiState.value.isLoading)
     }
 
     @Test
-    fun `verifyFirebaseToken success saves tokens and authenticates`() = runTest(testDispatcher) {
-        val tokenResp = TokenResponse(
-            access_token = "mock-firebase-jwt",
-            refresh_token = "mock-firebase-refresh",
-            roles = listOf(RoleClaimDto(tenant_id = "tenant-fb", role = "OWNER"))
-        )
-        val meResp = MeResponse(
-            user_id = "user-fb",
-            phone = "+919876543210",
-            roles = listOf(RoleClaimDto(tenant_id = "tenant-fb", role = "OWNER"))
-        )
+    fun `trying again after a lost answer does not open a second dairy`() = runTest(dispatcher) {
+        coEvery { api.createTenant(any()) } throws IOException()
+        viewModel.createDairy("Ramesh Dairy")
+        advanceUntilIdle()
+        assertEquals(R.string.error_no_internet, viewModel.uiState.value.error)
+        coVerify(exactly = 0) { sessions.setActiveRoleAndTenant(any(), any(), any()) }
 
-        coEvery {
-            authApiService.verifyFirebaseToken(any())
-        } returns Response.success(tokenResp)
-
-        coEvery {
-            authApiService.getMe()
-        } returns Response.success(meResp)
-
-        var sessionCallbackCalled = false
-        viewModel.verifyFirebaseToken("firebase-id-token-test") {
-            sessionCallbackCalled = true
-        }
+        coEvery { api.refresh(RefreshRequest("refresh-1", "device-1")) } returns
+            Response.success(TokenResponse("access-2", "refresh-2", roles = listOf(owner)))
+        viewModel.createDairy("Ramesh Dairy")
         advanceUntilIdle()
 
-        val state = viewModel.uiState.value
-        assertTrue(state.isAuthenticated)
-        assertNull(state.errorMessage)
-        assertTrue(sessionCallbackCalled)
-
-        coVerify {
-            sessionManager.saveTokens(
-                accessToken = "mock-firebase-jwt",
-                refreshToken = "mock-firebase-refresh",
-                roles = tokenResp.roles
-            )
-        }
-        coVerify {
-            sessionManager.saveUserProfile(
-                userId = "user-fb",
-                phone = "+919876543210",
-                roles = meResp.roles
-            )
-        }
+        coVerify(exactly = 1) { api.createTenant(any()) }
+        coVerify { sessions.setActiveRoleAndTenant("OWNER", "dairy-1", null) }
     }
 
     @Test
-    fun `verifyFirebaseToken failure displays error message`() = runTest(testDispatcher) {
-        coEvery {
-            authApiService.verifyFirebaseToken(any())
-        } returns Response.error(401, "{\"error\":\"INVALID_FIREBASE_TOKEN\"}".toResponseBody())
+    fun `a new dairy is opened with its own token`() = runTest(dispatcher) {
+        coEvery { api.createTenant(match { it.name == "Ramesh Dairy" }) } returns
+            Response.success(TenantResponse("dairy-1", "Ramesh Dairy", "milk", "OWNER", "owner-access"))
 
-        viewModel.verifyFirebaseToken("bad-firebase-token")
+        viewModel.createDairy(" Ramesh Dairy ")
         advanceUntilIdle()
 
-        assertFalse(viewModel.uiState.value.isAuthenticated)
-        assertNotNull(viewModel.uiState.value.errorMessage)
-        assertTrue(viewModel.uiState.value.errorMessage!!.contains("Invalid verification"))
+        coVerify { sessions.saveTokens("owner-access", "refresh-1", listOf(owner)) }
+        coVerify { sessions.setActiveRoleAndTenant("OWNER", "dairy-1", null) }
+    }
+
+    @Test
+    fun `a link logs an empty phone in at once`() = runTest(dispatcher) {
+        coEvery { api.redeemLink(RedeemLinkRequest("code", "device-1")) } returns
+            Response.success(JoinedResponse("access", "refresh", listOf(home), home))
+
+        viewModel.onLinkOpened("code")
+        advanceUntilIdle()
+
+        coVerify { sessions.saveTokens("access", "refresh", listOf(home)) }
+        coVerify { sessions.setActiveRoleAndTenant("HOUSEHOLD", "dairy-2", "home-1") }
+    }
+
+    @Test
+    fun `on a phone in use, a link waits for a yes and keeps the login`() = runTest(dispatcher) {
+        loggedIn(true)
+        coEvery { api.acceptLink(AcceptLinkRequest("code")) } returns
+            Response.success(JoinedResponse("access", null, listOf(owner, home), home))
+
+        viewModel.onLinkOpened("code")
+        advanceUntilIdle()
+        assertEquals("code", viewModel.uiState.value.linkToConfirm)
+        coVerify(exactly = 0) { api.acceptLink(any()) }
+
+        viewModel.confirmLink()
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.linkToConfirm)
+        coVerify { sessions.saveTokens("access", "refresh-1", listOf(owner, home)) }
+        coVerify { sessions.setActiveRoleAndTenant("HOUSEHOLD", "dairy-2", "home-1") }
+    }
+
+    @Test
+    fun `a used link says to ask for a new one`() = runTest(dispatcher) {
+        coEvery { api.redeemLink(any()) } returns refused(410)
+        viewModel.onLinkOpened("code")
+        advanceUntilIdle()
+        assertEquals(R.string.error_link_not_valid, viewModel.uiState.value.error)
     }
 }
-

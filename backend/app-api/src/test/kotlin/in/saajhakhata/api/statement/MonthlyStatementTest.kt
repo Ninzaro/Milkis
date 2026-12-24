@@ -1,6 +1,7 @@
 package `in`.saajhakhata.api.statement
 
 import `in`.saajhakhata.api.BaseApiTest
+import `in`.saajhakhata.api.notify.RecordingFcmClient
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.entity.DebtorEntity
 import `in`.saajhakhata.persist.entity.ItemEntity
@@ -20,6 +21,9 @@ import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Primary
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
@@ -32,6 +36,13 @@ import java.util.Optional
 import java.util.UUID
 
 class MonthlyStatementTest : BaseApiTest() {
+
+    @TestConfiguration
+    class Notifications {
+        @Bean
+        @Primary
+        fun recordingFcmClient() = RecordingFcmClient()
+    }
 
     @Autowired
     private lateinit var mockMvc: MockMvc

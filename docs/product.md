@@ -121,15 +121,15 @@ Settlement
 
 This is a first-class flow, not a settings afterthought.
 
-1. Vendor signs up with **his** mobile (OTP).
+1. Vendor signs up with one tap on **his** Google account.
 2. Creates customers by **mobile number**.
 3. Can pull from **device contacts** (permission, search, multi-select) so he does not type 40 numbers.
 4. Optional: name, address/landmark, default items, rate per item.
 5. Invite goes to that number (WhatsApp first, SMS fallback).
-6. Household installs, OTP on **the same number**, and lands on an already-running book — history the vendor already entered is waiting.
+6. Household opens the login link the vendor sent on WhatsApp, or scans his QR, and lands on an already-running book — history the vendor already entered is waiting.
 7. If they never install: vendor still records, bills, and collects. The book must not depend on the household opening the app.
 
-Identity = phone number. WhatsApp inbound only affects the household whose number sent the message.
+Identity = the vendor's Google account, or the link he gives a home or helper. WhatsApp inbound only affects the household whose number sent the message.
 
 ---
 
@@ -180,7 +180,7 @@ Empty state on day one is: vendor just subscribed (or in trial), zero households
 
 - **Android only** for v1 (phones the vendor and household already have). No iOS, no web.
 - One app, two roles. Later a web version is a port, not a current surface.
-- Phone OTP auth. Roles: vendor owner, optional helper, household.
+- Google login for vendors, login links for homes and helpers. Roles: vendor owner, optional helper, household.
 - Real database: vendor → debtors → items → entries → invoices/payments. Linked. Audit of who wrote what.
 - Offline morning marking, then sync.
 - Hindi + English, large type, 5:30am glanceable, cheap Android.

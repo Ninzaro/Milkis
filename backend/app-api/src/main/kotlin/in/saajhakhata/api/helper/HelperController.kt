@@ -5,6 +5,7 @@ import `in`.saajhakhata.persist.entity.AuditEventEntity
 import `in`.saajhakhata.persist.entity.MembershipEntity
 import `in`.saajhakhata.persist.repository.AppUserRepository
 import `in`.saajhakhata.persist.repository.AuditEventRepository
+import `in`.saajhakhata.persist.repository.LoginLinkRepository
 import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.security.phone.PhoneUtils
 import `in`.saajhakhata.security.guard.PlanGuard
@@ -46,6 +47,7 @@ data class HelperDto(
 @RequestMapping("/v1/helpers")
 class HelperController(
     private val membershipRepository: MembershipRepository,
+    private val loginLinkRepository: LoginLinkRepository,
     private val appUserRepository: AppUserRepository,
     private val auditEventRepository: AuditEventRepository,
     private val roleGuard: RoleGuard,
@@ -62,7 +64,7 @@ class HelperController(
                 HelperDto(
                     id = it.id,
                     tenant_id = it.tenantId,
-                    phone = it.phone,
+                    phone = it.phone.orEmpty(),
                     role = it.role,
                     status = it.status,
                     created_at = it.createdAt,
@@ -136,7 +138,7 @@ class HelperController(
             HelperDto(
                 id = membership.id,
                 tenant_id = membership.tenantId,
-                phone = membership.phone,
+                phone = membership.phone.orEmpty(),
                 name = req.name?.trim()?.ifBlank { null },
                 role = membership.role,
                 status = membership.status,
@@ -167,6 +169,9 @@ class HelperController(
             )
         )
 
+        // Else a helper added again later would open on the old phone too
+        loginLinkRepository.revokeAll(id, now)
+
         auditEventRepository.save(
             AuditEventEntity(
                 id = UuidV7.newId(),
@@ -185,7 +190,7 @@ class HelperController(
             HelperDto(
                 id = revoked.id,
                 tenant_id = revoked.tenantId,
-                phone = revoked.phone,
+                phone = revoked.phone.orEmpty(),
                 role = revoked.role,
                 status = revoked.status,
                 created_at = revoked.createdAt,

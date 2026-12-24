@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import java.util.Calendar
+import `in`.saajhakhata.app.data.local.entity.ItemEntity
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
 import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
 import androidx.compose.material.icons.filled.Edit
@@ -64,6 +65,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import `in`.saajhakhata.app.R
+import `in`.saajhakhata.app.link.ShareLoginDialog
+import `in`.saajhakhata.app.security.isDeviceSecure
 import `in`.saajhakhata.app.session.SessionData
 
 import androidx.compose.foundation.lazy.LazyColumn
@@ -86,6 +89,10 @@ import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import `in`.saajhakhata.app.sync.SyncEngine
 import `in`.saajhakhata.app.sync.SyncWorker
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
@@ -93,6 +100,7 @@ import androidx.compose.runtime.LaunchedEffect
 import `in`.saajhakhata.app.network.ApiClient
 import `in`.saajhakhata.app.network.model.HelperDto
 import `in`.saajhakhata.app.network.model.InviteHelperRequest
+import `in`.saajhakhata.app.network.model.LinkTargetRequest
 import `in`.saajhakhata.app.network.model.UpdateTenantSettingsRequest
 import `in`.saajhakhata.app.session.SessionManager
 import java.text.SimpleDateFormat
@@ -123,7 +131,7 @@ fun VendorShell(
     val db = remember { SaajhaKhataDatabase.getInstance(context) }
     val tenantId = sessionData.activeTenantId ?: ""
     val pendingCount by db.syncMutationDao().countPending(tenantId).collectAsState(initial = 0)
-    val conflicts by db.syncMutationDao().observeConflicts(tenantId).collectAsState(initial = emptyList())
+    val refused by db.syncMutationDao().observeRefused(tenantId).collectAsState(initial = emptyList())
 
     val tabs = listOf(VendorTab.Dashboard, VendorTab.Order, VendorTab.Delivery, VendorTab.Khata, VendorTab.Products)
     var selectedTabIndex by remember { mutableIntStateOf(0) }
@@ -184,10 +192,10 @@ fun VendorShell(
                     IconButton(
                         onClick = { SyncWorker.enqueueExpedited(context) }
                     ) {
-                        if (conflicts.isNotEmpty()) {
+                        if (refused.isNotEmpty()) {
                             Icon(
                                 imageVector = Icons.Default.Warning,
-                                contentDescription = stringResource(R.string.sync_conflict_alert, conflicts.size),
+                                contentDescription = stringResource(R.string.sync_conflict_alert, refused.size),
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -248,7 +256,7 @@ fun VendorShell(
                 VendorTab.Order -> VendorOrderScreen(sessionData = sessionData)
                 VendorTab.Delivery -> VendorDeliveryScreen(
                     sessionData = sessionData,
-                    conflictsCount = conflicts.size,
+                    refusedCount = refused.size,
                     onOpenContactsImport = { showContactsImport = true }
                 )
                 VendorTab.Khata -> VendorKhataScreen(
@@ -331,7 +339,7 @@ fun VendorShell(
 @Composable
 fun VendorDeliveryScreen(
     sessionData: SessionData,
-    conflictsCount: Int = 0,
+    refusedCount: Int = 0,
     onOpenContactsImport: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -359,7 +367,7 @@ fun VendorDeliveryScreen(
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        if (conflictsCount > 0) {
+        if (refusedCount > 0) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -378,7 +386,7 @@ fun VendorDeliveryScreen(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = stringResource(R.string.sync_conflict_alert, conflictsCount),
+                        text = stringResource(R.string.sync_conflict_alert, refusedCount),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onErrorContainer
@@ -617,8 +625,6 @@ fun VendorKhataScreen(
     val db = remember { SaajhaKhataDatabase.getInstance(context) }
     val syncEngine = remember { SyncEngine.getInstance(context) }
     val scope = rememberCoroutineScope()
-    val sessionManager = remember { SessionManager.getInstance(context) }
-    val debtorApi = remember { ApiClient.createDebtorApiService(sessionManager) }
     val tenantId = sessionData.activeTenantId ?: ""
 
     val debtors by db.debtorDao().observeActiveDebtors(tenantId).collectAsState(initial = emptyList())
@@ -626,11 +632,13 @@ fun VendorKhataScreen(
     val dueMap = remember(dues) { dues.associate { it.debtor_id to it.due_paise } }
 
     val netKhataPaise = dueMap.values.sum()
-    val refusedDebtors by db.syncMutationDao().observeRefusedDebtors(tenantId).collectAsState(initial = emptyList())
+    val refused by db.syncMutationDao().observeRefused(tenantId).collectAsState(initial = emptyList())
+    val items by db.itemDao().observeActiveItems(tenantId).collectAsState(initial = emptyList())
 
     var showAddCustomerDialog by remember { mutableStateOf(false) }
     var selectedDebtorForPayment by remember { mutableStateOf<DebtorEntity?>(null) }
     var selectedDebtorForHistory by remember { mutableStateOf<DebtorEntity?>(null) }
+    var debtorToShare by remember { mutableStateOf<DebtorEntity?>(null) }
     var debtorToDelete by remember { mutableStateOf<DebtorEntity?>(null) }
 
     Column(
@@ -657,17 +665,19 @@ fun VendorKhataScreen(
             }
         }
 
-        if (refusedDebtors.isNotEmpty()) {
+        if (refused.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
-            RefusedCustomersCard(
-                refused = refusedDebtors,
+            RefusedChangesCard(
+                refused = refused,
                 names = debtors.associate { it.id to it.name },
-                onRetry = {
+                items = items,
+                onRetryCustomers = {
                     scope.launch {
                         db.syncMutationDao().retryRefusedDebtors(tenantId)
                         SyncWorker.enqueueExpedited(context)
                     }
-                }
+                },
+                onDismiss = { clientUuids -> scope.launch { syncEngine.dismissRefused(clientUuids) } }
             )
         }
 
@@ -785,16 +795,25 @@ fun VendorKhataScreen(
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { debtorToDelete = debtor },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = stringResource(R.string.dialog_delete_customer_title),
-                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                if (sessionData.activeRole == "OWNER") {
+                                    IconButton(onClick = { debtorToShare = debtor }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = stringResource(R.string.link_give_login),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { debtorToDelete = debtor },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = stringResource(R.string.dialog_delete_customer_title),
+                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Button(
@@ -812,6 +831,15 @@ fun VendorKhataScreen(
                 }
             }
         }
+    }
+
+    debtorToShare?.let { debtor ->
+        ShareLoginDialog(
+            name = debtor.name,
+            phone = debtor.phone,
+            target = LinkTargetRequest(debtor_id = debtor.id),
+            onDismiss = { debtorToShare = null }
+        )
     }
 
     if (showAddCustomerDialog) {
@@ -886,26 +914,8 @@ fun VendorKhataScreen(
                         val debtorId = target.id
                         debtorToDelete = null
                         scope.launch {
-                            try {
-                                // 1. Restore stock for all unvoided orders of this customer
-                                val liveEntries = db.ledgerEntryDao().getLiveByDebtor(tenantId, debtorId)
-                                for (entry in liveEntries) {
-                                    val item = db.itemDao().findById(tenantId, entry.itemId)
-                                    if (item != null && item.stockQtyMilli != null) {
-                                        val restoredStock = item.stockQtyMilli + entry.qtyMilli
-                                        db.itemDao().updateStock(tenantId, item.id, restoredStock)
-                                    }
-                                }
-                                // 2. Void all entries
-                                db.ledgerEntryDao().voidAllForDebtor(tenantId, debtorId)
-                                // 3. Delete debtor
-                                db.debtorDao().delete(tenantId, debtorId)
-                                db.syncMutationDao().deleteForDebtor(tenantId, debtorId)
-                                debtorApi.deleteDebtor(debtorId)
-                                SyncWorker.enqueueExpedited(context)
-                            } catch (e: Exception) {
-                                android.util.Log.e("VendorKhata", "Error deleting customer", e)
-                            }
+                            syncEngine.deleteDebtorOptimistic(tenantId, debtorId)
+                            SyncWorker.enqueueExpedited(context)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -954,6 +964,10 @@ private fun CustomerHistoryDialog(
     val istZone = remember { TimeZone.getTimeZone("Asia/Kolkata") }
     val sdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = istZone } }
     val paymentDateTimeFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US).apply { timeZone = istZone } }
+
+    // The server lets a helper cancel only today's deliveries that are not confirmed yet
+    fun canCancel(entry: LedgerEntryEntity) = sessionData.activeRole == "OWNER" ||
+        (entry.serviceDate == sdf.format(Date()) && entry.confirmState in listOf(LedgerEntryEntity.STATE_PENDING, "PENDING_CONFIRM"))
 
     val (startDateStr, endDateStr) = remember(selectedPeriod) {
         val cal = Calendar.getInstance(istZone)
@@ -1212,16 +1226,18 @@ private fun CustomerHistoryDialog(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            IconButton(
-                                                onClick = { orderToVoid = order },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Delete,
-                                                    contentDescription = stringResource(R.string.dialog_void_order_title),
-                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                            if (canCancel(order)) {
+                                                IconButton(
+                                                    onClick = { orderToVoid = order },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Delete,
+                                                        contentDescription = stringResource(R.string.dialog_void_order_title),
+                                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1328,27 +1344,8 @@ private fun CustomerHistoryDialog(
                                         val targetEntry = entry
                                         orderToVoid = null
                                         scope.launch {
-                                            try {
-                                                // 1. Restore stock to product
-                                                val currentItem = db.itemDao().findById(tenantId, targetEntry.itemId)
-                                                if (currentItem != null && currentItem.stockQtyMilli != null) {
-                                                    val restoredStock = currentItem.stockQtyMilli + targetEntry.qtyMilli
-                                                    db.itemDao().updateStock(tenantId, currentItem.id, restoredStock)
-                                                }
-                                                // 2. Void ledger entry in Room
-                                                db.ledgerEntryDao().voidEntry(tenantId, targetEntry.id)
-                                                // 3. Record optimistic actual with 0L for sync
-                                                syncEngine.recordActualOptimistic(
-                                                    tenantId = tenantId,
-                                                    debtorId = targetEntry.debtorId,
-                                                    itemId = targetEntry.itemId,
-                                                    serviceDate = targetEntry.serviceDate,
-                                                    qtyMilli = 0L
-                                                )
-                                                SyncWorker.enqueueExpedited(context)
-                                            } catch (e: Exception) {
-                                                android.util.Log.e("VendorKhata", "Error voiding order", e)
-                                            }
+                                            syncEngine.voidEntryOptimistic(tenantId, targetEntry)
+                                            SyncWorker.enqueueExpedited(context)
                                         }
                                     },
                                     colors = ButtonDefaults.buttonColors(
@@ -1387,45 +1384,99 @@ private fun CustomerHistoryDialog(
     }
 }
 
-/** Customers added on this phone that the server refused, with the reason and a way to send them again. */
+/** Changes the server refused, each with the reason. New customers can be sent again; the rest are recorded again. */
 @Composable
-private fun RefusedCustomersCard(
+private fun RefusedChangesCard(
     refused: List<SyncMutationEntity>,
     names: Map<String, String>,
-    onRetry: () -> Unit
+    items: List<ItemEntity>,
+    onRetryCustomers: () -> Unit,
+    onDismiss: (clientUuids: List<String>) -> Unit
 ) {
+    val (customers, changes) = refused.partition { it.mutationType == SyncMutationEntity.TYPE_DEBTOR_CREATE }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = stringResource(R.string.refused_customers_title),
+                text = stringResource(R.string.refused_title),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
-            refused.forEach { mutation ->
-                val reason = when (mutation.errorCode) {
-                    "PLAN_LIMIT" -> R.string.refused_plan_limit
-                    "PHONE_EXISTS" -> R.string.refused_phone_exists
-                    "INVALID_PHONE" -> R.string.refused_invalid_phone
-                    "SUBSCRIPTION_EXPIRED", "NO_SUBSCRIPTION" -> R.string.refused_subscription
-                    "FORBIDDEN" -> R.string.refused_not_owner
-                    else -> R.string.refused_other
-                }
+            (customers + changes).take(MAX_REFUSED_SHOWN).forEach { mutation ->
                 Text(
-                    text = "${names[mutation.clientUuid].orEmpty()}: ${stringResource(reason)}",
+                    text = "${describeChange(mutation, names, items)}: ${stringResource(refusalReason(mutation))}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
-            TextButton(onClick = onRetry) {
-                Text(stringResource(R.string.btn_try_again))
+            if (refused.size > MAX_REFUSED_SHOWN) {
+                Text(
+                    text = stringResource(R.string.refused_more, refused.size - MAX_REFUSED_SHOWN),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            if (changes.any { it.mutationType in setOf(SyncMutationEntity.TYPE_ENTRY_ACTUAL, SyncMutationEntity.TYPE_PAYMENT_CASH) }) {
+                Text(
+                    text = stringResource(R.string.refused_not_counted),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            Row {
+                if (customers.isNotEmpty()) {
+                    TextButton(onClick = onRetryCustomers) {
+                        Text(stringResource(R.string.btn_try_again))
+                    }
+                }
+                if (changes.isNotEmpty()) {
+                    // Only the ones on screen, so none disappears unseen
+                    val shown = (customers + changes).take(MAX_REFUSED_SHOWN).filter { it in changes }
+                    TextButton(
+                        enabled = shown.isNotEmpty(),
+                        onClick = { onDismiss(shown.map { it.clientUuid }) }
+                    ) {
+                        Text(stringResource(R.string.btn_remove_from_list))
+                    }
+                }
             }
         }
     }
+}
+
+private const val MAX_REFUSED_SHOWN = 5
+
+/** For example "Meena Verma, 2026-12-24, 1.5 L Milk". */
+private fun describeChange(mutation: SyncMutationEntity, names: Map<String, String>, items: List<ItemEntity>): String {
+    val payload = Json.parseToJsonElement(mutation.payloadJson).jsonObject
+    fun text(key: String) = payload[key]?.jsonPrimitive?.contentOrNull
+    val item = items.firstOrNull { it.id == text("item_id") }
+    val quantity = text("qty_milli")?.toLongOrNull()?.let { "${formatQuantity(it, item?.unitCode.orEmpty())} ${item?.name.orEmpty()}" }
+    val amount = text("amount_paise")?.toLongOrNull()?.let { formatMoney(it) }
+    return listOf(names[text("debtor_id") ?: mutation.clientUuid], mutation.serviceDate, quantity, amount)
+        .mapNotNull { it?.trim()?.ifBlank { null } }
+        .joinToString(", ")
+}
+
+private fun refusalReason(mutation: SyncMutationEntity): Int = when (mutation.conflictRule ?: mutation.errorCode) {
+    "PLAN_LIMIT" -> R.string.refused_plan_limit
+    "PHONE_EXISTS" -> R.string.refused_phone_exists
+    "INVALID_PHONE" -> R.string.refused_invalid_phone
+    "SUBSCRIPTION_EXPIRED", "NO_SUBSCRIPTION" -> R.string.refused_subscription
+    "FORBIDDEN" -> R.string.refused_not_owner
+    "HELPER_CASH_DISABLED" -> R.string.refused_helper_cash
+    "OTHER_RECORDER_LIVE" -> R.string.refused_other_recorder
+    "NEEDS_CORRECTION" -> R.string.refused_needs_correction
+    "RATE_CHANGED" -> R.string.refused_rate_changed
+    "SERVICE_DATE_OUTSIDE_WINDOW" -> R.string.refused_old_date
+    "DEBTOR_NOT_FOUND" -> R.string.refused_customer_missing
+    else -> R.string.refused_other
 }
 
 @Composable
@@ -1825,12 +1876,14 @@ fun VendorSettingsScreen(
     val scope = rememberCoroutineScope()
     val sessionManager = remember { SessionManager.getInstance(context) }
     val helperApi = remember { ApiClient.createHelperApiService(sessionManager) }
+    val session by sessionManager.sessionFlow.collectAsState(initial = sessionManager.getSession())
 
     var helpers by remember { mutableStateOf<List<HelperDto>>(emptyList()) }
     var helperCanCash by remember { mutableStateOf(false) }
     var isLoadingHelpers by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var helperToRevoke by remember { mutableStateOf<HelperDto?>(null) }
+    var helperToShare by remember { mutableStateOf<HelperDto?>(null) }
 
     val isOwner = sessionData.activeRole == "OWNER"
 
@@ -1873,12 +1926,6 @@ fun VendorSettingsScreen(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Phone: ${sessionData.phone?.let { if (it.startsWith("+91")) it else "+91 $it" } ?: ""}",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Active Role: ${sessionData.activeRole ?: ""}",
                     style = MaterialTheme.typography.bodyMedium
@@ -2010,7 +2057,13 @@ fun VendorSettingsScreen(
                                 }
 
                                 if (isActive) {
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    IconButton(onClick = { helperToShare = h }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = stringResource(R.string.link_give_login),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     OutlinedButton(
                                         onClick = { helperToRevoke = h },
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -2044,6 +2097,25 @@ fun VendorSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
+        // Without a screen lock on the phone, the PIN is always asked
+        if (isDeviceSecure(context)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.setting_fingerprint_lock),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = session.fingerprintLock,
+                    onCheckedChange = { scope.launch { sessionManager.setFingerprintLock(it) } }
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
         Button(
             onClick = onLogout,
             modifier = Modifier
@@ -2055,6 +2127,15 @@ fun VendorSettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    helperToShare?.let { helper ->
+        ShareLoginDialog(
+            name = helper.name ?: helper.phone,
+            phone = helper.phone,
+            target = LinkTargetRequest(helper_id = helper.id),
+            onDismiss = { helperToShare = null }
+        )
     }
 
     // Invite Assistant Dialog
@@ -2114,6 +2195,7 @@ fun VendorSettingsScreen(
                                 if (res.isSuccessful) {
                                     res.body()?.let { newHelper ->
                                         helpers = (helpers.filter { it.id != newHelper.id } + newHelper)
+                                        helperToShare = newHelper // the helper needs the link to log in
                                     }
                                     showInviteDialog = false
                                 } else {

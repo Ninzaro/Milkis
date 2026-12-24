@@ -95,6 +95,17 @@ data class EntrySnapshotDto(
 )
 
 @Serializable
+data class PaymentSnapshotDto(
+    val id: String,
+    val debtor_id: String,
+    val amount_paise: Long,
+    val status: String,
+    val method: String,
+    val note: String? = null,
+    val posted_at: String? = null
+)
+
+@Serializable
 data class SnapshotResponse(
     val tenant_id: String,
     val sync_rev: Long,
@@ -102,7 +113,8 @@ data class SnapshotResponse(
     val ist_today: String,
     val items: List<ItemSnapshotDto>,
     val debtors: List<DebtorSnapshotDto>,
-    val entries: List<EntrySnapshotDto>
+    val entries: List<EntrySnapshotDto>,
+    val payments: List<PaymentSnapshotDto> = emptyList()
 )
 
 @Serializable

@@ -73,6 +73,15 @@ data class EntryDisputePayload(
     val reason: String? = null
 )
 
+data class EntryVoidPayload(
+    val entry_id: UUID, // the entry's id, or its client_uuid if the phone has not synced it yet
+    val service_date: LocalDate
+)
+
+data class DebtorDeletePayload(
+    val debtor_id: UUID
+)
+
 data class SkipUpsertPayload(
     val debtor_id: UUID,
     val from_date: LocalDate,
@@ -140,7 +149,9 @@ data class PaymentSnapshotDto(
     val debtor_id: UUID,
     val amount_paise: Long,
     val status: String,
-    val method: String
+    val method: String,
+    val note: String? = null,
+    val posted_at: Instant? = null
 )
 
 data class SnapshotResponse(

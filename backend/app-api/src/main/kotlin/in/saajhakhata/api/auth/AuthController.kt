@@ -96,6 +96,9 @@ class AuthController(
             is OtpStartResult.IntegrityRequired -> ResponseEntity.status(HttpStatus.FORBIDDEN).body(
                 ErrorResponse("INTEGRITY_REQUIRED", result.message)
             )
+            is OtpStartResult.NotSent -> ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(
+                ErrorResponse("OTP_NOT_SENT", "The code could not be sent")
+            )
         }
     }
 

@@ -55,6 +55,9 @@ abstract class BaseApiTest {
     protected lateinit var membershipRepository: MembershipRepository
 
     @MockitoBean
+    protected lateinit var loginLinkRepository: `in`.saajhakhata.persist.repository.LoginLinkRepository
+
+    @MockitoBean
     protected lateinit var subscriptionRepository: SubscriptionRepository
 
     @MockitoBean

@@ -25,7 +25,7 @@ In accordance with Section 2 of the DPDP Act:
 2. **Household Customer Records Entered by Vendors**:
    - When a dairy vendor creates a customer record (household name, phone number, address, and daily milk quantity defaults), the **Vendor is the Data Fiduciary**, and **SaajhaKhata acts as the Data Processor** under a Data Processing Agreement (DPA) agreed to at vendor registration.
 3. **Household Self-Registration**:
-   - When a household customer installs the app and verifies their phone number via OTP, SaajhaKhata becomes a joint Data Fiduciary for their account credentials and direct app preferences.
+   - When a household customer installs the app and logs in with a link or QR from their vendor, SaajhaKhata becomes a joint Data Fiduciary for their account credentials and direct app preferences.
 
 ---
 
@@ -35,18 +35,18 @@ We practice strict **data minimization** (collecting only what is strictly neces
 
 | Category | Specific Data Points | Purpose | Legal Basis / Consent |
 |---|---|---|---|
-| **Identity & Authentication** | Mobile phone number (`+91` E.164 standard) | OTP verification, login, account identification | Direct user consent via OTP verification |
+| **Identity & Authentication** | Vendor owners: Google account ID, name and email, handled by Firebase Authentication. Customers and helpers: the mobile number the vendor entered (`+91`) | Login, account identification | Direct user consent at login |
 | **Ledger & Delivery Data** | Daily quantity delivered, unit rate, delivery dates, skip/vacation windows, confirm/dispute status | Doorstep delivery record keeping, dispute resolution | Performance of ledger service |
 | **Payment Records** | Cash collection timestamps, UPI payment link status, transaction reference IDs | Shared khata accounting, reconciliation | Performance of service & statutory tax requirements |
 | **Vendor Financial PII** | PAN, Bank Account Number, IFSC code | Payout settlement via RBI-authorized payment aggregators | Regulatory KYC compliance |
-| **Device & App Diagnostics** | Device ID, operating system version, Play Integrity verification tokens, crash logs | Anti-abuse protection, OTP fraud mitigation, app stability | Legitimate security interest |
+| **Device & App Diagnostics** | Device ID, operating system version, Play Integrity verification tokens, crash logs | Anti-abuse protection, app stability | Legitimate security interest |
 
 ### Permissions Declared:
 
 1. **Contacts (`READ_CONTACTS`)**:
    - **Explicit User Selection Only**: We use the native system contact picker. The app accesses **only the specific contact** that the vendor explicitly taps to import as a customer. We **never** scan, harvest, or upload your entire contact address book to our servers.
 2. **SMS (`RECEIVE_SMS` / `READ_SMS`)**:
-   - **Zero SMS Permission**: The application **does not request** or use `READ_SMS` or `RECEIVE_SMS` permissions. OTP verification is handled seamlessly via Google Play Services SMS Retriever API or direct user entry.
+   - **Zero SMS Permission**: The application **does not request** or use `READ_SMS` or `RECEIVE_SMS` permissions. Login uses no SMS.
 3. **Storage / Media**:
    - Used only to temporarily save exported ledger CSV statements locally on your device upon explicit user request.
 
@@ -56,7 +56,7 @@ We practice strict **data minimization** (collecting only what is strictly neces
 
 We do **not** sell, rent, or trade your personal data to third parties or advertisers. We share information only with regulated infrastructure processors:
 
-- **SMS & OTP Providers**: MSG91 / Firebase Authentication for delivering cryptographically secure 6-digit one-time passwords.
+- **Login**: Google (Firebase Authentication) for vendor owners.
 - **Payment Gateway**: Razorpay Software Private Limited (RBI-authorized Payment Aggregator) for processing subscription UPI Autopay and household UPI payment links.
 - **Cloud Infrastructure**: Google Cloud Platform (Asia-South1 / Mumbai data centers) with encryption at rest (AES-256) and in transit (TLS 1.3).
 - **Communication Pipe**: Meta Cloud API for sending automated transactional WhatsApp notifications (e.g. delivery summaries, payment receipts) only to registered phone numbers.
@@ -101,8 +101,8 @@ Under the DPDP Act, you have the following rights:
 
 - **Multi-Tenant Isolation**: Every database query strictly isolates tenant data using cryptographic token validation and tenant identifier checks.
 - **IDOR Prevention**: Household users can never view or modify ledger rows belonging to other households.
-- **Log Hygiene**: Passwords, OTP codes, full bank account numbers, and JWT tokens are never logged or stored in application log files.
-- **Device Security**: Route and ledger views verify device lock screen security (`KeyguardManager.isDeviceSecure`) to safeguard financial data against unauthorized physical access.
+- **Log Hygiene**: Login links, app PINs, full bank account numbers, and JWT tokens are never logged or stored in application log files.
+- **Device Security**: Vendors open the ledger with the phone's own lock or fingerprint. On a phone without a lock the app asks for a PIN, stored on the phone only as a salted hash.
 
 ---
 

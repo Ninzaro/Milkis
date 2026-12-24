@@ -319,6 +319,7 @@ class SyncEngine(
         val payload = buildJsonObject {
             put("debtor_id", debtorId)
             put("amount_paise", amountPaise)
+            put("collected_at", formatIsoUtc(now))
             note?.let { put("note", it) }
         }
         val payloadJson = payload.toString()
@@ -379,6 +380,64 @@ class SyncEngine(
         return id
     }
 
+    /** Cancels a delivery on this phone now and on the server at the next sync, and puts the stock back. */
+    suspend fun voidEntryOptimistic(tenantId: String, entry: LedgerEntryEntity) {
+        restoreStock(tenantId, entry)
+        ledgerEntryDao.voidEntry(tenantId, entry.id)
+        // Before its first sync the entry's id is its client_uuid. The server accepts both.
+        val payloadJson = buildJsonObject {
+            put("debtor_id", entry.debtorId)
+            put("entry_id", entry.id)
+            put("service_date", entry.serviceDate)
+        }.toString()
+        enqueue(tenantId, SyncMutationEntity.TYPE_ENTRY_VOID, payloadJson, entry.serviceDate)
+    }
+
+    /** Removes a customer on this phone now and on the server at the next sync, online or not. */
+    suspend fun deleteDebtorOptimistic(tenantId: String, debtorId: String) {
+        ledgerEntryDao.getLiveByDebtor(tenantId, debtorId).forEach { restoreStock(tenantId, it) }
+        removeDebtorLocally(tenantId, debtorId)
+        mutationDao.deleteForDebtor(tenantId, debtorId)
+        val payloadJson = buildJsonObject { put("debtor_id", debtorId) }.toString()
+        enqueue(tenantId, SyncMutationEntity.TYPE_DEBTOR_DELETE, payloadJson)
+    }
+
+    /** Clears changes the server refused, once the vendor has seen them. */
+    suspend fun dismissRefused(clientUuids: List<String>) {
+        ledgerEntryDao.deleteRefused(clientUuids)
+        paymentDao.deleteRefused(clientUuids)
+        mutationDao.delete(clientUuids)
+    }
+
+    private suspend fun removeDebtorLocally(tenantId: String, debtorId: String) {
+        ledgerEntryDao.voidAllForDebtor(tenantId, debtorId)
+        paymentDao.deleteForDebtor(tenantId, debtorId)
+        debtorDao.delete(tenantId, debtorId)
+    }
+
+    private suspend fun restoreStock(tenantId: String, entry: LedgerEntryEntity) {
+        val item = itemDao.findById(tenantId, entry.itemId) ?: return
+        val stock = item.stockQtyMilli ?: return
+        itemDao.updateStock(tenantId, item.id, stock + entry.qtyMilli)
+    }
+
+    private suspend fun enqueue(tenantId: String, type: String, payloadJson: String, serviceDate: String? = null) {
+        val now = System.currentTimeMillis()
+        mutationDao.insert(
+            SyncMutationEntity(
+                clientUuid = UuidV7.newString(),
+                tenantId = tenantId,
+                mutationType = type,
+                serviceDate = serviceDate,
+                payloadJson = payloadJson,
+                payloadHash = HashUtils.sha256Hex(payloadJson),
+                clientTs = now,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
     /**
      * Pushes pending mutations, new customers first. Entries and payments of a customer the server
      * has not accepted are held back: the server would refuse them for good.
@@ -400,8 +459,10 @@ class SyncEngine(
         return Result.success(pushed)
     }
 
-    private fun debtorIdOf(mutation: SyncMutationEntity): String? =
-        Json.parseToJsonElement(mutation.payloadJson).jsonObject["debtor_id"]?.jsonPrimitive?.contentOrNull
+    private fun debtorIdOf(mutation: SyncMutationEntity): String? = payloadText(mutation, "debtor_id")
+
+    private fun payloadText(mutation: SyncMutationEntity, key: String): String? =
+        Json.parseToJsonElement(mutation.payloadJson).jsonObject[key]?.jsonPrimitive?.contentOrNull
 
     private suspend fun pushBatch(pending: List<SyncMutationEntity>): Result<Int> {
         val now = System.currentTimeMillis()
@@ -468,6 +529,11 @@ class SyncEngine(
                         )
                         ledgerEntryDao.updateSyncRejected(res.client_uuid, now)
                         paymentDao.updateSyncRejected(res.client_uuid, now)
+                        if (res.error_code == "FORBIDDEN") {
+                            pending.firstOrNull { it.clientUuid == res.client_uuid && it.mutationType == SyncMutationEntity.TYPE_ENTRY_VOID }
+                                ?.let { payloadText(it, "entry_id") }
+                                ?.let { ledgerEntryDao.undoVoid(it, now) }
+                        }
                     }
                 }
             }
@@ -541,6 +607,10 @@ class SyncEngine(
                             )
                         )
                     }
+                    "DELETE_DEBTOR" -> {
+                        val debtorId = event.row_pk ?: continue
+                        removeDebtorLocally(tenantId, debtorId)
+                    }
                     "VOID_ENTRY" -> {
                         val entryId = event.row_pk ?: continue
                         ledgerEntryDao.updateConfirmState(entryId, LedgerEntryEntity.STATE_VOIDED, now)
@@ -585,7 +655,7 @@ class SyncEngine(
                             note = note,
                             clientUuid = clientUuid,
                             syncStatus = PaymentEntity.SYNC_STATUS_SYNCED,
-                            postedAt = now,
+                            postedAt = parseIsoUtc(payloadObj["posted_at"]?.jsonPrimitive?.contentOrNull) ?: now,
                             createdAt = now,
                             updatedAt = now
                         )
@@ -647,12 +717,16 @@ class SyncEngine(
             }
             itemDao.upsertAll(itemEntities)
 
-            // 2. Debtors. The server's balance covers everything ever billed and paid. The entries stored
-            // below are counted again from this phone, so only what came before them is kept here.
+            // 2. Debtors. The server's balance covers everything ever billed and paid. The entries and
+            // payments stored below are counted again from this phone, so only what came before them is kept here.
             val billedBelow = snapshot.entries
                 .filter { it.confirm_state != LedgerEntryEntity.STATE_VOIDED && it.confirm_state != LedgerEntryEntity.STATE_SUPERSEDED }
                 .groupBy { it.debtor_id }
                 .mapValues { (_, entries) -> entries.sumOf { it.amount_paise } }
+            val paidBelow = snapshot.payments
+                .filter { it.status == PaymentEntity.STATUS_POSTED }
+                .groupBy { it.debtor_id }
+                .mapValues { (_, payments) -> payments.sumOf { it.amount_paise } }
             val debtorEntities = snapshot.debtors.map {
                 DebtorEntity(
                     id = it.id,
@@ -660,7 +734,7 @@ class SyncEngine(
                     name = it.name,
                     phone = it.phone,
                     routeSeq = it.route_seq,
-                    balancePaise = it.balance_paise - (billedBelow[it.id] ?: 0L),
+                    balancePaise = it.balance_paise - (billedBelow[it.id] ?: 0L) + (paidBelow[it.id] ?: 0L),
                     isActive = true
                 )
             }
@@ -687,7 +761,25 @@ class SyncEngine(
             }
             ledgerEntryDao.upsertAll(entryEntities)
 
-            // 4. Sync state
+            // 4. Payments
+            paymentDao.upsertAll(
+                snapshot.payments.map {
+                    PaymentEntity(
+                        id = it.id,
+                        tenantId = tenantId,
+                        debtorId = it.debtor_id,
+                        amountPaise = it.amount_paise,
+                        status = it.status,
+                        method = it.method,
+                        note = it.note,
+                        postedAt = parseIsoUtc(it.posted_at) ?: now,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                }
+            )
+
+            // 5. Sync state
             syncStateDao.upsert(
                 SyncStateEntity(
                     tenantId = tenantId,
@@ -720,6 +812,14 @@ class SyncEngine(
         if (pullResult.isFailure) return Result.failure(pullResult.exceptionOrNull()!!)
 
         return Result.success(Unit)
+    }
+
+    /** Reads the seconds and earlier, which is all a payment's date needs. */
+    private fun parseIsoUtc(iso: String?): Long? {
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return iso?.let { runCatching { sdf.parse(it.take(19))?.time }.getOrNull() }
     }
 
     private fun formatIsoUtc(epochMilli: Long): String {

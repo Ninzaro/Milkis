@@ -66,13 +66,21 @@ interface PaymentDao {
     """)
     suspend fun updateSyncSuccess(clientUuid: String, serverId: String, updatedAt: Long)
 
+    // Failed too, so a payment the server refused does not lower the due
     @Query("""
         UPDATE payment 
         SET sync_status = 'REJECTED', 
+            status = 'FAILED', 
             updated_at = :updatedAt 
         WHERE client_uuid = :clientUuid
     """)
     suspend fun updateSyncRejected(clientUuid: String, updatedAt: Long)
+
+    @Query("DELETE FROM payment WHERE client_uuid IN (:clientUuids) AND sync_status = 'REJECTED'")
+    suspend fun deleteRefused(clientUuids: List<String>)
+
+    @Query("DELETE FROM payment WHERE tenant_id = :tenantId AND debtor_id = :debtorId")
+    suspend fun deleteForDebtor(tenantId: String, debtorId: String)
 
     @Query("DELETE FROM payment WHERE tenant_id = :tenantId")
     suspend fun clearForTenant(tenantId: String)

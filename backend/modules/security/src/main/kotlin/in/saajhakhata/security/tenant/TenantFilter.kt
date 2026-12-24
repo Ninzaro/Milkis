@@ -29,7 +29,7 @@ class TenantFilter(
         val method = request.method
 
         // Exempt public paths
-        if (path.startsWith("/health") || path.startsWith("/actuator") || path.startsWith("/v1/auth") || path.startsWith("/hooks")) {
+        if (path.startsWith("/health") || path.startsWith("/actuator") || path.startsWith("/v1/auth") || path.startsWith("/hooks") || path == "/j") {
             return true
         }
 
@@ -67,7 +67,7 @@ class TenantFilter(
         request.setAttribute("authenticatedUser", user)
 
         // 2. Paths that require JWT but do NOT require X-Tenant-Id
-        if (path == "/v1/me" || (path == "/v1/tenants" && method.equals("POST", ignoreCase = true))) {
+        if (path == "/v1/me" || path == "/v1/links/accept" || (path == "/v1/tenants" && method.equals("POST", ignoreCase = true))) {
             try {
                 filterChain.doFilter(request, response)
             } finally {

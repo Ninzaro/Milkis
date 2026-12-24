@@ -194,6 +194,13 @@ interface LedgerEntryDao {
     @Query("SELECT * FROM ledger_entry WHERE client_uuid = :clientUuid LIMIT 1")
     suspend fun findByClientUuid(clientUuid: String): LedgerEntryEntity?
 
+    /** The server did not allow the cancellation, so the delivery counts again. */
+    @Query("UPDATE ledger_entry SET confirm_state = 'PENDING', updated_at = :updatedAt WHERE id = :entryId OR client_uuid = :entryId")
+    suspend fun undoVoid(entryId: String, updatedAt: Long)
+
+    @Query("DELETE FROM ledger_entry WHERE client_uuid IN (:clientUuids) AND sync_status IN ('CONFLICT', 'REJECTED')")
+    suspend fun deleteRefused(clientUuids: List<String>)
+
     @Query("UPDATE ledger_entry SET confirm_state = 'SUPERSEDED', updated_at = :updatedAt WHERE id = :id")
     suspend fun supersede(id: String, updatedAt: Long)
 
@@ -229,9 +236,11 @@ interface LedgerEntryDao {
     """)
     suspend fun updateSyncConflict(clientUuid: String, updatedAt: Long)
 
+    // Voided too, so a delivery the server refused is not billed
     @Query("""
         UPDATE ledger_entry 
         SET sync_status = 'REJECTED', 
+            confirm_state = 'VOIDED', 
             updated_at = :updatedAt 
         WHERE client_uuid = :clientUuid
     """)

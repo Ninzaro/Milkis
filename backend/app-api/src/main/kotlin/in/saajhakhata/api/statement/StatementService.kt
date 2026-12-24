@@ -35,9 +35,7 @@ class StatementService(
         val debtor = debtorRepository.findByTenantIdAndId(tenantId, debtorId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Debtor not found")
 
-        val debtorPhone = membershipRepository.findById(debtor.primaryMembershipId)
-            .map { it.phone }
-            .orElse(null)
+        val debtorPhone = membershipRepository.findById(debtor.primaryMembershipId).orElse(null)?.phone
 
         val itemsMap = itemRepository.findAllByTenantId(tenantId).associateBy { it.id }
 

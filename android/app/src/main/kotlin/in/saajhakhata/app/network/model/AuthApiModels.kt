@@ -4,26 +4,6 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class OtpStartRequest(
-    val phone: String,
-    val device_id: String,
-    val play_integrity_token: String? = null
-)
-
-@Serializable
-data class OtpStartResponse(
-    val status: String,
-    val retry_after_seconds: Int
-)
-
-@Serializable
-data class OtpVerifyRequest(
-    val phone: String,
-    val otp: String,
-    val device_id: String
-)
-
-@Serializable
 data class FirebaseVerifyRequest(
     val id_token: String,
     val device_id: String
@@ -55,7 +35,7 @@ data class RefreshRequest(
 @Serializable
 data class MeResponse(
     val user_id: String,
-    val phone: String,
+    val phone: String? = null,
     val roles: List<RoleClaimDto> = emptyList()
 )
 
@@ -78,4 +58,23 @@ data class TenantResponse(
     val vertical: String,
     val role: String,
     val access_token: String
+)
+
+@Serializable
+data class RedeemLinkRequest(
+    val code: String,
+    val device_id: String
+)
+
+@Serializable
+data class AcceptLinkRequest(
+    val code: String
+)
+
+@Serializable
+data class JoinedResponse(
+    val access_token: String,
+    val refresh_token: String? = null, // null when the phone keeps the one it has
+    val roles: List<RoleClaimDto>,
+    val joined: RoleClaimDto
 )

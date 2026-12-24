@@ -7,13 +7,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.google.firebase.messaging.FirebaseMessaging
 import `in`.saajhakhata.app.MainActivity
 import `in`.saajhakhata.app.R
 import `in`.saajhakhata.app.network.ApiClient
 import `in`.saajhakhata.app.network.model.RegisterFcmTokenRequest
 import `in`.saajhakhata.app.session.SessionManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 object SaajhaKhataNotificationManager {
 
@@ -88,6 +92,25 @@ object SaajhaKhataNotificationManager {
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.notify(notificationId, builder.build())
+    }
+
+    /** Sends this phone's push address to the server. Called after login and on each start, as it can change. */
+    fun registerDevice(context: Context) {
+        val appContext = context.applicationContext
+        createChannels(appContext)
+        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+            CoroutineScope(Dispatchers.IO).launch { syncTokenWithServer(appContext, token) }
+        }
+    }
+
+    /** Stops notifications before logout. Gives up quickly, so logout also works offline. */
+    suspend fun forgetDevice(context: Context) {
+        val sessionManager = SessionManager.getInstance(context)
+        withTimeoutOrNull(3_000) {
+            runCatching {
+                ApiClient.createDeviceApiService(sessionManager).unregisterFcmToken(sessionManager.getDeviceId())
+            }
+        }
     }
 
     suspend fun syncTokenWithServer(context: Context, fcmToken: String): Boolean = withContext(Dispatchers.IO) {

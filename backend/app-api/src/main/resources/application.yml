@@ -36,6 +36,7 @@ saajhakhata:
     otp-provider: ${SAAJHAKHATA_OTP_PROVIDER} # firebase | msg91 | mock (local only)
   jwt:
     secret: ${SAAJHAKHATA_JWT_SECRET}
+  public-url: ${SAAJHAKHATA_PUBLIC_URL:http://localhost:8080} # start of the login links sent to homes and helpers
 
 # Webhooks reject every call until their secret is set.
 saajha:

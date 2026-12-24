@@ -4,9 +4,7 @@ import `in`.saajhakhata.app.network.model.ImportContactsRequest
 import `in`.saajhakhata.app.network.model.ImportContactsResponse
 import retrofit2.Response
 import retrofit2.http.Body
-import retrofit2.http.DELETE
 import retrofit2.http.POST
-import retrofit2.http.Path
 
 interface DebtorApiService {
 
@@ -14,9 +12,4 @@ interface DebtorApiService {
     suspend fun importContacts(
         @Body request: ImportContactsRequest
     ): Response<ImportContactsResponse>
-
-    @DELETE("v1/debtors/{id}")
-    suspend fun deleteDebtor(
-        @Path("id") id: String
-    ): Response<Unit>
 }

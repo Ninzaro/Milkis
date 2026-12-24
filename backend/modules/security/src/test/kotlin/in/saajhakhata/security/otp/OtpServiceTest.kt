@@ -130,4 +130,13 @@ class OtpServiceTest {
         val afterClear = otpService.startOtp(phone, deviceId, "127.0.0.1", playIntegrityToken = null, isKnownDevice = true)
         assertThat(afterClear).isInstanceOf(OtpStartResult.Success::class.java)
     }
+
+    @Test
+    fun `startOtp does not claim success when no code went out`() {
+        val failing = object : OtpSender {
+            override fun sendOtp(phone: String, otp: String) = false
+        }
+        val result = OtpService(failing, null).startOtp("+919876512399", "device-x", "10.0.0.9")
+        assertThat(result).isEqualTo(OtpStartResult.NotSent)
+    }
 }
