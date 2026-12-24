@@ -47,6 +47,8 @@ Set `SAAJHAKHATA_PUBLIC_URL` to the address phones use to reach the server, such
 
 Webhooks reject every call until `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `RAZORPAY_WEBHOOK_SECRET` are set.
 
+To build an app that talks to a hosted server, run `./gradlew assembleDebug -Psaajhakhata.serverUrl=https://api.example.in` in `android/`. A release build does not start without an `https` address. `backend/Dockerfile` packs the server for hosting.
+
 The API health check is available at `http://localhost:8080/actuator/health` (or `/health`).
 
 ### 3. Run Backend Verification
