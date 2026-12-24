@@ -12,9 +12,10 @@ import org.springframework.data.relational.core.mapping.Table
 @Table("app_user")
 data class AppUserEntity(
     @Id val id: UUID,
-    val phone: String,
+    val phone: String?, // only a number proven by a code; a typed number never goes here
     @Column("created_at") val createdAt: Instant,
-    @Column("updated_at") val updatedAt: Instant
+    @Column("updated_at") val updatedAt: Instant,
+    @Column("firebase_uid") val firebaseUid: String? = null
 )
 
 @Table("tenant")
@@ -36,7 +37,7 @@ data class MembershipEntity(
     @Id val id: UUID,
     @Column("tenant_id") val tenantId: UUID,
     @Column("user_id") val userId: UUID?,
-    val phone: String,
+    val phone: String?,
     val role: String,
     val status: String = "ACTIVE",
     @Column("created_at") val createdAt: Instant,
@@ -263,4 +264,18 @@ data class GatewayEventEntity(
 data class DebtorBalance(
     @Column("debtor_id") val debtorId: UUID,
     @Column("balance_paise") val balancePaise: Long
+)
+
+@Table("login_link")
+data class LoginLinkEntity(
+    @Id val id: UUID,
+    @Column("tenant_id") val tenantId: UUID,
+    @Column("membership_id") val membershipId: UUID,
+    @Column("token_hash") val tokenHash: String,
+    @Column("expires_at") val expiresAt: Instant,
+    @Column("used_by") val usedBy: UUID? = null,
+    @Column("used_device_id") val usedDeviceId: String? = null,
+    @Column("used_at") val usedAt: Instant? = null,
+    @Column("revoked_at") val revokedAt: Instant? = null,
+    @Column("created_at") val createdAt: Instant
 )

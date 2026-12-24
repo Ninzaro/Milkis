@@ -33,7 +33,7 @@ data class AuthTokens(
 
 data class AuthenticatedUser(
     val userId: UUID,
-    val phone: String,
+    val phone: String?,
     val roles: List<RoleClaim>,
     val jti: String
 )
@@ -69,7 +69,7 @@ class JwtService(
      * Mints an access token for an authenticated user with their associated roles.
      * Invariant (§12): No selected `tid` in the token.
      */
-    fun createAccessToken(userId: UUID, phone: String, roles: List<RoleClaim>): String {
+    fun createAccessToken(userId: UUID, phone: String?, roles: List<RoleClaim>): String {
         val now = Instant.now()
         val exp = now.plusSeconds(ACCESS_TOKEN_TTL_SECONDS)
         val jti = UuidV7.newId().toString()
@@ -85,7 +85,7 @@ class JwtService(
 
         return Jwts.builder()
             .subject(userId.toString())
-            .claim("phone", phone)
+            .apply { phone?.let { claim("phone", it) } }
             .claim("roles", rolesPayload)
             .claim("ver", 1)
             .id(jti)
@@ -113,7 +113,7 @@ class JwtService(
             }
 
             val userId = UUID.fromString(claims.subject)
-            val phone = claims.get("phone", String::class.java) ?: return null
+            val phone = claims.get("phone", String::class.java)
 
             @Suppress("UNCHECKED_CAST")
             val rawRoles = claims.get("roles", List::class.java) as? List<Map<String, Any>> ?: emptyList()

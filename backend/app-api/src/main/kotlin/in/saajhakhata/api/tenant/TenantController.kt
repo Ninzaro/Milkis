@@ -55,7 +55,7 @@ data class TenantResponse(
 
 data class MeResponse(
     val user_id: UUID,
-    val phone: String,
+    val phone: String?,
     val roles: List<RoleClaim>
 )
 

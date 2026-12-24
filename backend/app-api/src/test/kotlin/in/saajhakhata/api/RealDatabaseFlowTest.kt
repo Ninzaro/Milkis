@@ -2,17 +2,21 @@ package `in`.saajhakhata.api
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import `in`.saajhakhata.api.notify.PushNotificationService
 import `in`.saajhakhata.api.notify.RecordingFcmClient
 import `in`.saajhakhata.domain.id.UuidV7
 import `in`.saajhakhata.persist.entity.PaymentEntity
 import `in`.saajhakhata.persist.repository.DebtorRepository
 import `in`.saajhakhata.persist.repository.IntentRepository
 import `in`.saajhakhata.persist.repository.LedgerEntryRepository
+import `in`.saajhakhata.persist.repository.LoginLinkRepository
 import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.PaymentRepository
 import `in`.saajhakhata.persist.repository.SubscriptionRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
 import `in`.saajhakhata.persist.repository.UserDeviceTokenRepository
+import `in`.saajhakhata.security.otp.FirebaseIdentity
+import `in`.saajhakhata.security.otp.FirebaseTokenVerifier
 import `in`.saajhakhata.security.otp.MockOtpSender
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -25,6 +29,7 @@ import javax.crypto.spec.SecretKeySpec
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
 import org.springframework.boot.test.context.SpringBootTest
@@ -34,6 +39,7 @@ import org.springframework.context.annotation.Primary
 import org.springframework.http.MediaType
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
@@ -78,6 +84,9 @@ class RealDatabaseFlowTest {
     @Autowired private lateinit var mvc: MockMvc
     @Autowired private lateinit var fcm: RecordingFcmClient
     @Autowired private lateinit var deviceTokens: UserDeviceTokenRepository
+    @Autowired private lateinit var links: LoginLinkRepository
+    @Autowired private lateinit var push: PushNotificationService
+    @MockitoBean private lateinit var firebase: FirebaseTokenVerifier
     @Autowired private lateinit var json: ObjectMapper
     @Autowired private lateinit var otpSender: MockOtpSender
     @Autowired private lateinit var tenants: TenantRepository
@@ -299,6 +308,120 @@ class RealDatabaseFlowTest {
         // Someone else logs in on the home's phone: its notifications stop
         call(post("/v1/devices/fcm-token"), ownerToken, mapOf("device_id" to "shared-$run", "fcm_token" to "home-$run"))
         assertThat(deviceTokens.findAllByUserIdIn(listOf(memberships.findAllByPhone(homePhone).single().userId!!))).isEmpty()
+    }
+
+    private fun google(uid: String): JsonNode {
+        `when`(firebase.verifyToken(uid)).thenReturn(FirebaseIdentity(uid, null, "$uid@gmail.com", "Ramesh"))
+        return call(post("/v1/auth/firebase/verify"), null, mapOf("id_token" to uid, "device_id" to UUID.randomUUID().toString()))
+    }
+
+    private fun newLink(target: Map<String, Any>): String =
+        call(post("/v1/links"), ownerToken, target, 201)["url"].asText().substringAfter("/j#")
+
+    private fun openLink(code: String, device: String = UUID.randomUUID().toString(), expect: Int = 200) =
+        call(post("/v1/auth/link"), null, mapOf("code" to code, "device_id" to device), expect)
+
+    private fun rolesAfterRefresh(session: JsonNode, device: String) =
+        call(post("/v1/auth/refresh"), null, mapOf("refresh_token" to session["refresh_token"], "device_id" to device))["roles"].toList()
+
+    @Test
+    fun `an owner signs in with google alone and finds the same dairy again`() {
+        val uid = "google-${UUID.randomUUID()}"
+        val first = google(uid)
+        assertThat(first["roles"]).isEmpty()
+        val dairy = call(post("/v1/tenants"), first["access_token"].asText(), mapOf("name" to "Suresh Dairy"))
+
+        val again = google(uid)["roles"].single()
+        assertThat(again["tenant_id"].asText()).isEqualTo(dairy["id"].asText())
+        assertThat(again["role"].asText()).isEqualTo("OWNER")
+        assertThat(google("google-${UUID.randomUUID()}")["roles"]).isEmpty()
+    }
+
+    @Test
+    fun `a link opens one home on one phone and stops when cancelled`() {
+        push(newHome(), milk(1500))
+        val target = mapOf("debtor_id" to debtorId)
+        val code = newLink(target)
+        val device = UUID.randomUUID().toString()
+
+        val home = openLink(code, device)
+        assertThat(home["joined"]["role"].asText()).isEqualTo("HOUSEHOLD")
+        assertThat(home["joined"]["debtor_id"].asText()).isEqualTo(debtorId.toString())
+        val homeToken = home["access_token"].asText()
+        assertThat(call(get("/v1/sync/snapshot"), homeToken)["debtors"].single()["balance_paise"].asLong()).isEqualTo(9000)
+
+        // Used up for every other phone. The same phone may repeat it, in case the answer was lost.
+        assertThat(openLink(code, expect = 410)["error"].asText()).isEqualTo("LINK_NOT_VALID")
+        openLink(code, device)
+
+        // A second phone in the family gets its own link, and both are notified
+        val second = openLink(newLink(target))["access_token"].asText()
+        for ((token, name) in listOf(homeToken to "one", second to "two")) {
+            call(post("/v1/devices/fcm-token"), token, mapOf("device_id" to name, "fcm_token" to "$name-$tenantId"))
+        }
+        push.sendPaymentReceipt(tenantId, debtorId, "₹10")
+        assertThat(fcm.sentMessages.map { it.targetToken }).contains("one-$tenantId", "two-$tenantId")
+
+        call(post("/v1/links"), homeToken, target, 403)
+        call(post("/v1/links"), ownerToken, mapOf("debtor_id" to UuidV7.newId()), 404)
+        call(post("/v1/links"), ownerToken, emptyMap<String, Any>(), 400)
+
+        assertThat(rolesAfterRefresh(home, device)).hasSize(1)
+        val unused = newLink(target)
+        call(post("/v1/links/cancel"), ownerToken, target, 204)
+        openLink(unused, expect = 410)
+        openLink(code, device, 410)
+        assertThat(call(get("/v1/me"), homeToken)["roles"]).isEmpty()
+    }
+
+    @Test
+    fun `old and expired links do not work`() {
+        push(newHome())
+        val target = mapOf("debtor_id" to debtorId)
+        val older = newLink(target)
+        val newer = newLink(target)
+        openLink(older, expect = 410)
+        val stored = links.findAll().single { it.tenantId == tenantId && it.revokedAt == null }
+        links.save(stored.copy(expiresAt = Instant.now().minusSeconds(1)))
+        openLink(newer, expect = 410)
+        openLink("x".repeat(43), expect = 410)
+    }
+
+    @Test
+    fun `a logged in phone can add a home from another dairy but not from its own`() {
+        push(newHome())
+        val code = newLink(mapOf("debtor_id" to debtorId))
+        val accept = mapOf("code" to code)
+        assertThat(call(post("/v1/links/accept"), ownerToken, accept, 409)["error"].asText()).isEqualTo("ALREADY_MEMBER")
+
+        val otherOwner = google("google-${UUID.randomUUID()}")["access_token"].asText()
+        val withDairy = call(post("/v1/tenants"), otherOwner, mapOf("name" to "Other Dairy"))["access_token"].asText()
+        val joined = call(post("/v1/links/accept"), withDairy, accept)
+        assertThat(joined["roles"].map { it["role"].asText() }).containsExactlyInAnyOrder("OWNER", "HOUSEHOLD")
+        assertThat(joined["joined"]["debtor_id"].asText()).isEqualTo(debtorId.toString())
+        call(post("/v1/links/accept"), withDairy, accept) // repeated after a lost answer
+    }
+
+    @Test
+    fun `a helper joins with a link and loses access when removed, even if added again`() {
+        val helperPhone = nextPhone()
+        subscriptions.save(subscriptions.findByTenantId(tenantId)!!.copy(planId = "khata", status = "ACTIVE"))
+        val helper = call(post("/v1/helpers"), ownerToken, mapOf("phone" to helperPhone), 201)["id"].asText()
+        val session = openLink(newLink(mapOf("helper_id" to helper)))
+        assertThat(session["joined"]["role"].asText()).isEqualTo("HELPER")
+
+        call(post("/v1/helpers/$helper/revoke"), ownerToken)
+        call(post("/v1/links"), ownerToken, mapOf("helper_id" to helper), 404)
+        call(post("/v1/helpers"), ownerToken, mapOf("phone" to helperPhone), 201)
+        assertThat(call(get("/v1/me"), session["access_token"].asText())["roles"]).isEmpty()
+    }
+
+    @Test
+    fun `the link page is public and holds no code`() {
+        val response = mvc.perform(get("/j")).andReturn().response
+        assertThat(response.status).isEqualTo(200)
+        assertThat(response.contentType).startsWith("text/html")
+        assertThat(response.contentAsString).contains("scheme=saajhakhata", "खाता खोलें")
     }
 
     @Test

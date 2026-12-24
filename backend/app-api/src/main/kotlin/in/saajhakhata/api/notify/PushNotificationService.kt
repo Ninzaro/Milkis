@@ -7,6 +7,8 @@ import com.google.firebase.messaging.FirebaseMessagingException
 import com.google.firebase.messaging.Message
 import com.google.firebase.messaging.MessagingErrorCode
 import com.google.firebase.messaging.Notification
+import `in`.saajhakhata.persist.entity.MembershipEntity
+import `in`.saajhakhata.persist.entity.UserDeviceTokenEntity
 import `in`.saajhakhata.persist.repository.DebtorRepository
 import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.UserDeviceTokenRepository
@@ -94,9 +96,7 @@ class PushNotificationService(
     ): Boolean {
         val debtor = debtorRepository.findByTenantIdAndId(tenantId, debtorId) ?: return false
         val membership = membershipRepository.findById(debtor.primaryMembershipId).orElse(null) ?: return false
-        val userId = membership.userId ?: return false
-
-        val tokens = tokenRepository.findAllByUserId(userId)
+        val tokens = householdTokens(membership)
         if (tokens.isEmpty()) return false
 
         // False when nothing went out, so the caller can use WhatsApp instead
@@ -180,6 +180,12 @@ class PushNotificationService(
         }
     }
 
+    /** Every phone of the home: the one that logged in with its number and those that opened a login link. */
+    private fun householdTokens(membership: MembershipEntity): List<UserDeviceTokenEntity> =
+        (listOfNotNull(membership.userId) + membershipRepository.findLinkedUserIds(membership.id))
+            .distinct()
+            .flatMap { tokenRepository.findAllByUserId(it) }
+
     /**
      * Helper cancels a delivery (§16): the owner is always told.
      */
@@ -214,9 +220,7 @@ class PushNotificationService(
     ): Boolean {
         val debtor = debtorRepository.findByTenantIdAndId(tenantId, debtorId) ?: return false
         val membership = membershipRepository.findById(debtor.primaryMembershipId).orElse(null) ?: return false
-        val userId = membership.userId ?: return false
-
-        val tokens = tokenRepository.findAllByUserId(userId)
+        val tokens = householdTokens(membership)
         if (tokens.isEmpty()) return false
 
         // False when nothing went out, so the caller can use WhatsApp instead
@@ -275,8 +279,7 @@ class PushNotificationService(
     ): Boolean {
         val debtor = debtorRepository.findByTenantIdAndId(tenantId, debtorId) ?: return false
         val membership = membershipRepository.findById(debtor.primaryMembershipId).orElse(null) ?: return false
-        val userId = membership.userId ?: return false
-        val tokens = tokenRepository.findAllByUserId(userId)
+        val tokens = householdTokens(membership)
         if (tokens.isEmpty()) return false
 
         val rupees = closingPaise / 100.0

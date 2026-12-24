@@ -87,11 +87,15 @@ class AuthService(
         val identity = firebaseTokenVerifier.verifyToken(idToken)
             ?: return VerifyAuthResult.InvalidOtp
 
-        val identifier = identity.phone
-            ?: identity.email
-            ?: "google:${identity.uid}"
+        if (identity.phone != null) return completeLogin(identity.phone, deviceId)
 
-        return completeLogin(identifier, deviceId)
+        // A Google account. It is known by its own id and never matched to a phone number.
+        val now = Instant.now()
+        val user = appUserRepository.findByFirebaseUid(identity.uid)
+            ?: appUserRepository.save(
+                AppUserEntity(id = UuidV7.newId(), phone = null, createdAt = now, updatedAt = now, firebaseUid = identity.uid)
+            )
+        return VerifyAuthResult.Success(issueTokens(user, deviceId))
     }
 
     private fun completeLogin(phone: String, deviceId: String): VerifyAuthResult.Success {
@@ -101,19 +105,16 @@ class AuthService(
         // 2. Household first install (§12): match membership.phone, attach user_id
         membershipRepository.attachUserIdToPhoneMemberships(user.id, phone, Instant.now())
 
-        // 3. Fetch user roles across tenants
-        val roles = resolveUserRoles(user.id, phone)
+        return VerifyAuthResult.Success(issueTokens(user, deviceId))
+    }
 
-        // 4. Mint JWT access token (15 min) and Refresh Token (30 days hashed in device_session)
-        val accessToken = jwtService.createAccessToken(user.id, phone, roles)
-        val refreshToken = refreshTokenService.createRefreshToken(user.id, deviceId)
-
-        return VerifyAuthResult.Success(
-            AuthTokens(
-                accessToken = accessToken,
-                refreshToken = refreshToken,
-                roles = roles
-            )
+    /** Access token (15 min) and refresh token (30 days, hashed in device_session) with the user's current roles. */
+    fun issueTokens(user: AppUserEntity, deviceId: String): AuthTokens {
+        val roles = resolveUserRoles(user.id, user.phone)
+        return AuthTokens(
+            accessToken = jwtService.createAccessToken(user.id, user.phone, roles),
+            refreshToken = refreshTokenService.createRefreshToken(user.id, deviceId),
+            roles = roles
         )
     }
 
@@ -157,8 +158,11 @@ class AuthService(
         )
     }
 
-    fun resolveUserRoles(userId: UUID, phone: String): List<RoleClaim> {
-        val memberships = membershipRepository.findAllByPhone(phone).filter { it.status == "ACTIVE" }
+    fun resolveUserRoles(userId: UUID, phone: String?): List<RoleClaim> {
+        val byPhone = phone?.let { membershipRepository.findAllByPhone(it) }.orEmpty()
+        val memberships = (byPhone + membershipRepository.findAllForUser(userId))
+            .distinctBy { it.id }
+            .filter { it.status == "ACTIVE" }
         return memberships.map { m ->
             val debtorId = if (m.role == "HOUSEHOLD") {
                 debtorRepository.findByPrimaryMembershipId(m.id)?.id?.toString()

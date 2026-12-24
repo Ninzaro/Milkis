@@ -10,6 +10,7 @@ import `in`.saajhakhata.persist.entity.GatewayEventEntity
 import `in`.saajhakhata.persist.entity.IntentEntity
 import `in`.saajhakhata.persist.entity.ItemEntity
 import `in`.saajhakhata.persist.entity.LedgerEntryEntity
+import `in`.saajhakhata.persist.entity.LoginLinkEntity
 import `in`.saajhakhata.persist.entity.MembershipEntity
 import `in`.saajhakhata.persist.entity.MutationAckEntity
 import `in`.saajhakhata.persist.entity.PaymentEntity
@@ -97,6 +98,7 @@ interface ItemRepository : CrudRepository<ItemEntity, UUID> {
 @Repository
 interface AppUserRepository : CrudRepository<AppUserEntity, UUID> {
     fun findByPhone(phone: String): AppUserEntity?
+    fun findByFirebaseUid(firebaseUid: String): AppUserEntity?
 
     @Modifying
     @Query("""
@@ -159,6 +161,19 @@ interface DebtorRepository : CrudRepository<DebtorEntity, UUID> {
 interface MembershipRepository : CrudRepository<MembershipEntity, UUID> {
     fun findByTenantIdAndPhoneAndRole(tenantId: UUID, phone: String, role: String): MembershipEntity?
     fun findAllByPhone(phone: String): List<MembershipEntity>
+
+    /** The user's own memberships and those opened with a login link that was not cancelled. */
+    @Query("""
+        SELECT m.* FROM membership m
+        WHERE m.user_id = :userId
+           OR EXISTS (SELECT 1 FROM login_link l
+                       WHERE l.membership_id = m.id AND l.used_by = :userId AND l.revoked_at IS NULL)
+        ORDER BY m.created_at
+    """)
+    fun findAllForUser(userId: UUID): List<MembershipEntity>
+
+    @Query("SELECT used_by FROM login_link WHERE membership_id = :membershipId AND used_by IS NOT NULL AND revoked_at IS NULL")
+    fun findLinkedUserIds(membershipId: UUID): List<UUID>
     fun findAllByTenantId(tenantId: UUID): List<MembershipEntity>
     fun findAllByTenantIdAndRole(tenantId: UUID, role: String): List<MembershipEntity>
     fun findAllByTenantIdAndPhoneIn(tenantId: UUID, phones: Collection<String>): List<MembershipEntity>
@@ -182,7 +197,7 @@ interface MembershipRepository : CrudRepository<MembershipEntity, UUID> {
         id: UUID,
         tenantId: UUID,
         userId: UUID?,
-        phone: String,
+        phone: String?,
         role: String,
         status: String,
         createdAt: Instant,
@@ -805,5 +820,23 @@ interface UserDeviceTokenRepository : CrudRepository<UserDeviceTokenEntity, UUID
     fun deleteByFcmToken(fcmToken: String): Int
 }
 
+@Repository
+interface LoginLinkRepository : CrudRepository<LoginLinkEntity, UUID> {
+    fun findByTokenHash(tokenHash: String): LoginLinkEntity?
 
+    /** Uses the link up. Returns 0 if it was used, cancelled or expired, so two phones cannot both win. */
+    @Modifying
+    @Query("""
+        UPDATE login_link SET used_by = :userId, used_device_id = :deviceId, used_at = :now
+        WHERE token_hash = :tokenHash AND used_by IS NULL AND revoked_at IS NULL AND expires_at > :now
+    """)
+    fun claim(tokenHash: String, userId: UUID, deviceId: String?, now: Instant): Int
 
+    @Modifying
+    @Query("UPDATE login_link SET revoked_at = :now WHERE membership_id = :membershipId AND used_by IS NULL AND revoked_at IS NULL")
+    fun revokeUnused(membershipId: UUID, now: Instant): Int
+
+    @Modifying
+    @Query("UPDATE login_link SET revoked_at = :now WHERE membership_id = :membershipId AND revoked_at IS NULL")
+    fun revokeAll(membershipId: UUID, now: Instant): Int
+}

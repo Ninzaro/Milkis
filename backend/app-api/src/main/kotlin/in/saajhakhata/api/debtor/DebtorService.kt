@@ -5,6 +5,7 @@ import `in`.saajhakhata.persist.entity.DebtorEntity
 import `in`.saajhakhata.persist.repository.AuditEventRepository
 import `in`.saajhakhata.persist.repository.DebtorRepository
 import `in`.saajhakhata.persist.repository.LedgerEntryRepository
+import `in`.saajhakhata.persist.repository.LoginLinkRepository
 import `in`.saajhakhata.persist.repository.MembershipRepository
 import `in`.saajhakhata.persist.repository.SyncEventRepository
 import `in`.saajhakhata.persist.repository.TenantRepository
@@ -29,6 +30,7 @@ class DebtorService(
     private val tenantRepository: TenantRepository,
     private val syncEventRepository: SyncEventRepository,
     private val ledgerEntryRepository: LedgerEntryRepository,
+    private val loginLinkRepository: LoginLinkRepository,
     private val auditEventRepository: AuditEventRepository,
     private val planGuard: PlanGuard
 ) {
@@ -109,6 +111,7 @@ class DebtorService(
         val debtor = debtorRepository.findByTenantIdAndId(tenantId, debtorId) ?: return false
         val now = Instant.now()
         val voided = ledgerEntryRepository.voidAllForDebtor(tenantId, debtorId, now)
+        loginLinkRepository.revokeAll(debtor.primaryMembershipId, now)
         debtorRepository.deleteById(debtor.id)
         syncEventRepository.insertSyncEvent(
             tenantId = tenantId,
