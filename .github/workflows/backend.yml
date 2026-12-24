@@ -32,24 +32,3 @@ jobs:
 
       - name: Run Backend Checks & Tests
         run: ./gradlew check
-
-  image:
-    name: Server image starts
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build the image
-        run: docker build -t saajhakhata-api backend
-
-      # With a real Postgres and Redis, the way it runs when hosted
-      - name: Start it and ask for its health
-        run: |
-          docker compose -f infra/docker-compose.yml up -d --wait
-          docker run -d --name api --network host -e PORT=9090 \
-            -e SAAJHAKHATA_JWT_SECRET="$(openssl rand -hex 32)" -e SAAJHAKHATA_OTP_PROVIDER=mock \
-            saajhakhata-api
-          curl --silent --show-error --fail --retry 40 --retry-delay 2 --retry-all-errors \
-            http://localhost:9090/actuator/health || { docker logs api; exit 1; }

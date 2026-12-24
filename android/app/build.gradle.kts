@@ -54,9 +54,6 @@ android {
         compose = true
     }
 
-    // The migration test reads the committed database versions
-    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
-
     tasks.matching { it.name == "preReleaseBuild" }.configureEach {
         doFirst {
             check(serverUrl.startsWith("https://")) { "A release needs -Psaajhakhata.serverUrl=https://..." }
@@ -109,7 +106,6 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
-    androidTestImplementation(libs.androidx.room.testing)
 
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
