@@ -19,7 +19,6 @@
     <string name="sync_conflict_alert">%1$d सर्वर पर सेव नहीं हुए। खाता देखें।</string>
 
     <string name="vendor_route_morning_title">मॉर्निंग डिलीवरी (05:30 AM)</string>
-    <string name="route_stats_prefix">कुल</string>
     <string name="vendor_route_doors_title">आज की डिलीवरी</string>
     <string name="btn_record">दर्ज</string>
     <string name="btn_logout">लॉग आउट</string>
@@ -31,7 +30,7 @@
     <string name="household_disputed_badge">आपत्ति दर्ज (Disputed)</string>
     <string name="btn_dispute">गलत</string>
     <string name="btn_confirm_giant">हाँ (सही है)</string>
-    <string name="btn_skip_calendar">छुट्टी / Skip</string>
+    <string name="btn_skip_calendar">छुट्टी</string>
     <string name="btn_pay_upi">UPI पेमेंट</string>
     <string name="recorded_badge">दर्ज हो गया</string>
     <string name="empty_route_title">डिलीवरी के लिए कोई ग्राहक नहीं है</string>
@@ -70,15 +69,14 @@
     <string name="dispute_reason_other">अन्य कारण</string>
     <string name="btn_submit_dispute">आपत्ति दर्ज करें</string>
     <string name="btn_cancel">रद्द करें</string>
-    <string name="skip_dialog_title">छुट्टी जोड़ें (Skip)</string>
-    <string name="skip_from_date">आरंभ दिनांक (YYYY-MM-DD)</string>
-    <string name="skip_to_date">अंतिम दिनांक (YYYY-MM-DD)</string>
-    <string name="skip_note">टिप्पणी (वैकल्पिक)</string>
-    <string name="btn_save_skip">छुट्टी सुरक्षित करें</string>
-    <string name="intent_dialog_title">अतिरिक्त आर्डर (Extra)</string>
-    <string name="intent_date">डिलीवरी दिनांक (YYYY-MM-DD)</string>
-    <string name="intent_qty">मात्रा</string>
-    <string name="btn_save_intent">आर्डर दर्ज करें</string>
+    <string name="skip_dialog_title">छुट्टी: डिलीवरी न करें</string>
+    <string name="skip_from_date">कब से</string>
+    <string name="skip_to_date">कब तक</string>
+    <string name="btn_save_skip">सेव करें</string>
+    <string name="intent_dialog_title">किसी दिन का ऑर्डर</string>
+    <string name="intent_date">किस दिन के लिए</string>
+    <string name="intent_qty">उस दिन कुल कितना चाहिए</string>
+    <string name="btn_save_intent">सेव करें</string>
     <string name="upi_info_title">UPI पेमेंट</string>
     <string name="upi_screenshot_warning">स्क्रीनशॉट खाते में जमा नहीं होता।</string>
     <string name="btn_ok">ठीक है</string>
@@ -142,9 +140,8 @@
     <string name="select_products_hint">उत्पाद चुनें</string>
     <string name="order_total_label">कुल राशि</string>
     <string name="btn_record_order">ऑर्डर दर्ज करें</string>
-    <string name="order_recorded_success">ऑर्डर सफलतापूर्वक दर्ज किया गया!</string>
     <string name="order_select_customer_warning">कृपया पहले एक ग्राहक चुनें</string>
-    <string name="order_select_product_warning">कृपया कम से कम एक उत्पाद 0 से अधिक मात्रा के साथ चुनें</string>
+    <string name="order_select_product_warning">सामान और उसकी मात्रा चुनें।</string>
     <string name="dialog_delete_customer_title">ग्राहक हटाएं</string>
     <string name="dialog_delete_customer_desc">क्या आप वाकई %s को हटाना चाहते हैं? यह ग्राहक आपकी सूची और रिकॉर्ड से हटा दिया जाएगा।</string>
     <string name="btn_delete_confirm">हटाएं</string>
@@ -163,7 +160,6 @@
     <string name="dialog_void_order_desc">क्या आप वाकई इस ऑर्डर को रद्द करना चाहते हैं? सामग्री की मात्रा स्टॉक में वापस जुड़ जाएगी।</string>
     <string name="delivery_status_delivered">वितरित</string>
     <string name="delivery_status_pending">बाकी</string>
-    <string name="delivery_no_order">आज कोई ऑर्डर नहीं</string>
 
     <string name="erp_export_title">ईआरपी रिपोर्ट एवं निर्यात</string>
     <string name="erp_export_desc">एक्सेल, पीडीएफ या व्हाट्सएप प्रारूप में व्यापार रिपोर्ट बनाएं और साझा करें।</string>
@@ -243,4 +239,32 @@
     <string name="pin_wait">बहुत बार गलत PIN डाला। %1$d सेकंड रुकें।</string>
     <string name="pin_erase">मिटाएं</string>
     <string name="btn_forgot_pin">PIN भूल गए? फिर से लॉगिन करें</string>
+    <string name="plan_holiday">छुट्टी</string>
+    <string name="plan_order_today">आज चाहिए: %1$s</string>
+    <string name="plan_upcoming_title">आने वाले दिन</string>
+    <string name="plan_date_range">%1$s से %2$s</string>
+    <string name="route_stats">हो गए: %1$d   बाकी: %2$d   छुट्टी: %3$d</string>
+    <string name="route_tomorrow">कल: %1$d घर छुट्टी पर, %2$d ऑर्डर</string>
+    <string name="khata_total">कुल बकाया: %1$s</string>
+    <string name="khata_customers">ग्राहक (%1$d)</string>
+    <string name="khata_due">बकाया: %1$s</string>
+    <string name="khata_advance">एडवांस: %1$s</string>
+    <string name="khata_period_net">बाकी</string>
+    <string name="error_name_missing">ग्राहक का नाम डालें।</string>
+    <string name="error_amount">रकम डालें।</string>
+    <string name="order_customer">ग्राहक</string>
+    <string name="order_choose_customer">ग्राहक चुनें</string>
+    <string name="order_change_customer">बदलें</string>
+    <string name="order_no_customers">कोई ग्राहक नहीं मिला</string>
+    <string name="order_tap_products">सामान चुनने के लिए दबाएं</string>
+    <string name="order_products_chosen">चुना हुआ सामान: %1$d</string>
+    <string name="order_no_products">अभी कोई उत्पाद नहीं है। उत्पाद टैब में जोड़ें।</string>
+    <string name="order_stock">स्टॉक: %1$s</string>
+    <string name="order_item_total">कुल</string>
+    <string name="order_recorded">%1$s के लिए दर्ज हुआ: %2$s</string>
+    <string name="order_customer_on_holiday">यह घर आज छुट्टी पर है।</string>
+    <string name="btn_remove">हटाएं</string>
+    <string name="refused_dispute_late">आपत्ति करने का समय निकल चुका है।</string>
+    <string name="refused_already_disputed">इस पर एक बार आपत्ति हो चुकी है।</string>
+    <string name="refused_changed_since">यह डिलीवरी इस बीच बदल चुकी है।</string>
 </resources>

@@ -1,6 +1,7 @@
 package `in`.saajhakhata.app.network
 
 import android.os.Build
+import `in`.saajhakhata.app.BuildConfig
 import `in`.saajhakhata.app.network.api.AuthApiService
 import `in`.saajhakhata.app.session.SessionManager
 import kotlinx.serialization.json.Json
@@ -23,10 +24,15 @@ object ApiClient {
                 || "google_sdk" == Build.PRODUCT
 
     /**
-     * Use 10.0.2.2 for Android Studio Emulator; use localhost with `adb reverse tcp:8080 tcp:8080` for physical devices.
+     * The address given to the build, or else the server on this computer: 10.0.2.2 from the emulator,
+     * and localhost with `adb reverse tcp:8080 tcp:8080` from a phone on a cable.
      */
     val DEFAULT_BASE_URL: String
-        get() = if (isEmulator) "http://10.0.2.2:8080/" else "http://localhost:8080/"
+        get() = when {
+            BuildConfig.SERVER_URL.isNotEmpty() -> BuildConfig.SERVER_URL.trimEnd('/') + "/"
+            isEmulator -> "http://10.0.2.2:8080/"
+            else -> "http://localhost:8080/"
+        }
 
     val json = Json {
         ignoreUnknownKeys = true

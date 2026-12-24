@@ -1,6 +1,7 @@
 package `in`.saajhakhata.app.household
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -28,11 +30,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -61,13 +63,14 @@ import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
 import `in`.saajhakhata.app.session.SessionData
 import `in`.saajhakhata.app.sync.SyncEngine
 import `in`.saajhakhata.app.sync.SyncWorker
+import `in`.saajhakhata.app.sync.ui.RefusedChangesCard
+import `in`.saajhakhata.app.ui.DateField
+import `in`.saajhakhata.app.util.IstDate
+import `in`.saajhakhata.app.util.formatMoney
+import `in`.saajhakhata.app.util.formatQuantity
 import `in`.saajhakhata.core.design.theme.DisputeYellow
 import `in`.saajhakhata.core.design.theme.OnDisputeYellow
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
-import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,38 +88,11 @@ fun HouseholdShell(
     val tenantId = sessionData.activeTenantId ?: ""
     val debtorId = sessionData.activeDebtorId ?: ""
 
-    // Calculate dates in Asia/Kolkata (IST)
-    val istZone = TimeZone.getTimeZone("Asia/Kolkata")
-    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = istZone }
-
-    val dates = remember {
-        val cal = Calendar.getInstance(istZone)
-        val today = sdf.format(cal.time)
-
-        cal.add(Calendar.DAY_OF_MONTH, -1)
-        val yesterday = sdf.format(cal.time)
-
-        cal.add(Calendar.DAY_OF_MONTH, 2)
-        val tomorrow = sdf.format(cal.time)
-
-        cal.add(Calendar.DAY_OF_MONTH, 3)
-        val defaultTo = sdf.format(cal.time)
-
-        val calMonth = Calendar.getInstance(istZone)
-        calMonth.set(Calendar.DAY_OF_MONTH, 1)
-        val startM = sdf.format(calMonth.time)
-        calMonth.set(Calendar.DAY_OF_MONTH, calMonth.getActualMaximum(Calendar.DAY_OF_MONTH))
-        val endM = sdf.format(calMonth.time)
-
-        DateBounds(today, yesterday, tomorrow, defaultTo, startM, endM)
-    }
-
-    val todayIst = dates.todayIst
-    val yesterdayIst = dates.yesterdayIst
-    val tomorrowIst = dates.tomorrowIst
-    val defaultToDate = dates.defaultToDate
-    val startOfMonth = dates.startOfMonth
-    val endOfMonth = dates.endOfMonth
+    val todayIst = remember { IstDate.today() }
+    val yesterdayIst = remember { IstDate.today(plusDays = -1) }
+    val tomorrowIst = remember { IstDate.today(plusDays = 1) }
+    val startOfMonth = todayIst.take(8) + "01"
+    val endOfMonth = todayIst.take(8) + "31" // compared as text, so it also ends shorter months
 
     // Reactive database streams
     val recentDeliveries by db.ledgerEntryDao()
@@ -138,6 +114,12 @@ fun HouseholdShell(
     val itemMap = remember(items) { items.associateBy { it.id } }
 
     val pendingSyncCount by db.syncMutationDao().countPending(tenantId).collectAsState(initial = 0)
+
+    val refused by db.syncMutationDao().observeRefused(tenantId).collectAsState(initial = emptyList())
+    val skips by db.homePlanDao().observeSkips(tenantId, todayIst).collectAsState(initial = emptyList())
+    val intents by db.homePlanDao().observeIntents(tenantId, todayIst).collectAsState(initial = emptyList())
+    val mySkips = skips.filter { it.debtorId == debtorId }
+    val myIntents = intents.filter { it.debtorId == debtorId }
 
     // Dialog states
     var disputingEntry by remember { mutableStateOf<LedgerEntryEntity?>(null) }
@@ -263,164 +245,175 @@ fun HouseholdShell(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Delivery Entries List or Empty State
-            if (recentDeliveries.isEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = stringResource(R.string.household_empty_deliveries),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (refused.isNotEmpty()) {
+                    item {
+                        RefusedChangesCard(
+                            refused = refused,
+                            names = emptyMap(),
+                            items = items,
+                            onRetryCustomers = {},
+                            onDismiss = { clientUuids -> scope.launch { syncEngine.dismissRefused(clientUuids) } }
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(onClick = { SyncWorker.enqueueExpedited(context) }) {
-                            Text(stringResource(R.string.sync_syncing))
-                        }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(recentDeliveries, key = { it.id }) { entry ->
-                        val item = itemMap[entry.itemId]
-                        val itemName = item?.name ?: "दूध"
-                        val unitCode = item?.unitCode ?: "L"
-
+                if (recentDeliveries.isEmpty()) {
+                    item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surface
                             ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.household_empty_deliveries),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                OutlinedButton(onClick = { SyncWorker.enqueueExpedited(context) }) {
+                                    Text(stringResource(R.string.sync_syncing))
+                                }
+                            }
+                        }
+                    }
+                }
+                items(recentDeliveries, key = { it.id }) { entry ->
+                    val item = itemMap[entry.itemId]
+                    val itemName = item?.name.orEmpty()
+                    val unitCode = item?.unitCode ?: "L"
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = itemName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${formatQuantity(entry.qtyMilli, unitCode)} × ${formatMoney(entry.ratePaise)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (entry.serviceDate == yesterdayIst) {
                                         Text(
-                                            text = itemName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
+                                            text = IstDate.display(entry.serviceDate),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline
                                         )
-                                        Text(
-                                            text = "Qty: ${formatQuantity(entry.qtyMilli, unitCode)}  •  Rate: ${formatMoney(entry.ratePaise)}/$unitCode",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (entry.serviceDate == yesterdayIst) {
+                                    }
+                                }
+
+                                Text(
+                                    text = formatMoney(entry.amountPaise),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            when (entry.confirmState) {
+                                LedgerEntryEntity.STATE_CONFIRMED, LedgerEntryEntity.STATE_AUTO_CONFIRMED -> {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "(${entry.serviceDate})",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.outline
+                                                text = stringResource(R.string.household_confirmed_badge),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
                                             )
                                         }
                                     }
-
-                                    Text(
-                                        text = formatMoney(entry.amountPaise),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
                                 }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-
-                                when (entry.confirmState) {
-                                    LedgerEntryEntity.STATE_CONFIRMED, LedgerEntryEntity.STATE_AUTO_CONFIRMED -> {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = stringResource(R.string.household_confirmed_badge),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                                )
-                                            }
-                                        }
-                                    }
-                                    LedgerEntryEntity.STATE_DISPUTED -> {
-                                        Surface(
-                                            shape = MaterialTheme.shapes.small,
-                                            color = DisputeYellow.copy(alpha = 0.2f),
-                                            border = BorderStroke(1.dp, DisputeYellow),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = null,
-                                                    tint = OnDisputeYellow
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = stringResource(R.string.household_disputed_badge),
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = OnDisputeYellow
-                                                )
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        // Pending entry: Per-line Dispute Button
+                                LedgerEntryEntity.STATE_DISPUTED -> {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = DisputeYellow.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, DisputeYellow),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.End
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            OutlinedButton(
-                                                onClick = { disputingEntry = entry },
-                                                shape = MaterialTheme.shapes.medium,
-                                                border = BorderStroke(1.dp, DisputeYellow),
-                                                colors = ButtonDefaults.outlinedButtonColors(
-                                                    contentColor = OnDisputeYellow
-                                                )
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Warning,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = stringResource(R.string.btn_dispute),
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = null,
+                                                tint = OnDisputeYellow
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = stringResource(R.string.household_disputed_badge),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = OnDisputeYellow
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    // Pending entry: Per-line Dispute Button
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { disputingEntry = entry },
+                                            shape = MaterialTheme.shapes.medium,
+                                            border = BorderStroke(1.dp, DisputeYellow),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = OnDisputeYellow
+                                            )
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Warning,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.btn_dispute),
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
                                 }
@@ -429,62 +422,98 @@ fun HouseholdShell(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Giant 'हाँ' (Confirm) button - 56dp height (Confirms all pending lines per §8, §11)
-                if (pendingEntries.isNotEmpty()) {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                val entryIds = pendingEntries.map { it.id }
-                                syncEngine.confirmEntriesOptimistic(tenantId, debtorId, entryIds)
-                                SyncWorker.enqueueExpedited(context)
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        shape = MaterialTheme.shapes.medium,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary
+                if (mySkips.isNotEmpty() || myIntents.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.plan_upcoming_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 10.dp)
                         )
+                    }
+                }
+                items(mySkips, key = { it.id }) { skip ->
+                    val days = if (skip.fromDate == skip.toDate) {
+                        IstDate.display(skip.fromDate)
+                    } else {
+                        stringResource(R.string.plan_date_range, IstDate.display(skip.fromDate), IstDate.display(skip.toDate))
+                    }
+                    PlanRow(title = stringResource(R.string.plan_holiday), detail = days) {
+                        scope.launch {
+                            syncEngine.deleteSkipOptimistic(skip)
+                            SyncWorker.enqueueExpedited(context)
+                        }
+                    }
+                }
+                items(myIntents, key = { "${it.itemId} ${it.serviceDate}" }) { intent ->
+                    val item = itemMap[intent.itemId]
+                    PlanRow(
+                        title = "${formatQuantity(intent.qtyMilli, item?.unitCode.orEmpty())} ${item?.name.orEmpty()}",
+                        detail = IstDate.display(intent.serviceDate)
+                    ) {
+                        scope.launch {
+                            syncEngine.deleteIntentOptimistic(intent)
+                            SyncWorker.enqueueExpedited(context)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Giant 'हाँ' (Confirm) button - 56dp height (Confirms all pending lines per §8, §11)
+            if (pendingEntries.isNotEmpty()) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val entryIds = pendingEntries.map { it.id }
+                            syncEngine.confirmEntriesOptimistic(tenantId, debtorId, entryIds)
+                            SyncWorker.enqueueExpedited(context)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.btn_confirm_giant),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else if (recentDeliveries.isNotEmpty()) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp)
+                            tint = MaterialTheme.colorScheme.secondary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.btn_confirm_giant),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            text = stringResource(R.string.household_all_confirmed),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                } else if (recentDeliveries.isNotEmpty()) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.household_all_confirmed),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
             }
@@ -601,8 +630,7 @@ fun HouseholdShell(
     // 2. Vacation / Skip Range Dialog
     if (showSkipDialog) {
         var fromDate by remember { mutableStateOf(tomorrowIst) }
-        var toDate by remember { mutableStateOf(defaultToDate) }
-        var note by remember { mutableStateOf("") }
+        var toDate by remember { mutableStateOf(tomorrowIst) }
 
         AlertDialog(
             onDismissRequest = { showSkipDialog = false },
@@ -614,23 +642,22 @@ fun HouseholdShell(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = fromDate,
-                        onValueChange = { fromDate = it },
-                        label = { Text(stringResource(R.string.skip_from_date)) },
-                        modifier = Modifier.fillMaxWidth()
+                    DateField(
+                        label = stringResource(R.string.skip_from_date),
+                        day = fromDate,
+                        earliest = todayIst,
+                        latest = IstDate.today(plusDays = 90),
+                        onPicked = {
+                            fromDate = it
+                            if (toDate < it) toDate = it
+                        }
                     )
-                    OutlinedTextField(
-                        value = toDate,
-                        onValueChange = { toDate = it },
-                        label = { Text(stringResource(R.string.skip_to_date)) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = note,
-                        onValueChange = { note = it },
-                        label = { Text(stringResource(R.string.skip_note)) },
-                        modifier = Modifier.fillMaxWidth()
+                    DateField(
+                        label = stringResource(R.string.skip_to_date),
+                        day = toDate,
+                        earliest = fromDate,
+                        latest = IstDate.today(plusDays = 150),
+                        onPicked = { toDate = it }
                     )
                 }
             },
@@ -638,7 +665,7 @@ fun HouseholdShell(
                 Button(
                     onClick = {
                         scope.launch {
-                            syncEngine.recordSkipOptimistic(tenantId, debtorId, fromDate, toDate, note)
+                            syncEngine.recordSkipOptimistic(tenantId, debtorId, fromDate, toDate)
                             SyncWorker.enqueueExpedited(context)
                             showSkipDialog = false
                         }
@@ -657,7 +684,7 @@ fun HouseholdShell(
 
     // 3. Pre-order / Extra Intent Dialog
     if (showIntentDialog) {
-        val defaultItem: ItemEntity? = items.firstOrNull()
+        val defaultItem: ItemEntity? = items.firstOrNull { it.sku == "milk" } ?: items.firstOrNull()
         var selectedItem by remember { mutableStateOf(defaultItem) }
         var targetDate by remember { mutableStateOf(tomorrowIst) }
         var targetQtyMilli by remember { mutableLongStateOf(defaultItem?.stepMilli ?: 1000L) }
@@ -675,12 +702,31 @@ fun HouseholdShell(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = targetDate,
-                        onValueChange = { targetDate = it },
-                        label = { Text(stringResource(R.string.intent_date)) },
-                        modifier = Modifier.fillMaxWidth()
+                    DateField(
+                        label = stringResource(R.string.intent_date),
+                        day = targetDate,
+                        earliest = todayIst,
+                        latest = IstDate.today(plusDays = 14), // as far ahead as the server accepts
+                        onPicked = { targetDate = it }
                     )
+
+                    if (items.size > 1) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items.forEach { item ->
+                                FilterChip(
+                                    selected = item.id == selectedItem?.id,
+                                    onClick = {
+                                        selectedItem = item
+                                        targetQtyMilli = item.stepMilli
+                                    },
+                                    label = { Text(item.name, style = MaterialTheme.typography.bodyLarge) }
+                                )
+                            }
+                        }
+                    }
 
                     Text(
                         text = stringResource(R.string.intent_qty),
@@ -769,22 +815,16 @@ fun HouseholdShell(
     }
 }
 
-private fun formatMoney(amountPaise: Long): String {
-    val rupees = amountPaise / 100.0
-    return String.format(Locale.US, "₹%,.2f", rupees)
+/** One holiday or order, with a way to take it back. */
+@Composable
+private fun PlanRow(title: String, detail: String, onCancel: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(text = detail, style = MaterialTheme.typography.bodyLarge)
+        }
+        OutlinedButton(onClick = onCancel, modifier = Modifier.height(48.dp)) {
+            Text(stringResource(R.string.btn_cancel))
+        }
+    }
 }
-
-private fun formatQuantity(qtyMilli: Long, unitCode: String): String {
-    val qty = qtyMilli / 1000.0
-    val formatted = String.format(Locale.US, if (qty % 1.0 == 0.0) "%.0f" else "%.1f", qty)
-    return "$formatted $unitCode"
-}
-
-private data class DateBounds(
-    val todayIst: String,
-    val yesterdayIst: String,
-    val tomorrowIst: String,
-    val defaultToDate: String,
-    val startOfMonth: String,
-    val endOfMonth: String
-)

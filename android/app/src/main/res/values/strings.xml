@@ -19,7 +19,6 @@
     <string name="sync_conflict_alert">%1$d not saved on the server. See Khata.</string>
 
     <string name="vendor_route_morning_title">Morning Delivery (05:30 AM)</string>
-    <string name="route_stats_prefix">Total</string>
     <string name="vendor_route_doors_title">Today\'s Deliveries</string>
     <string name="btn_record">Record</string>
     <string name="btn_logout">Log Out</string>
@@ -31,7 +30,7 @@
     <string name="household_disputed_badge">Disputed</string>
     <string name="btn_dispute">Dispute</string>
     <string name="btn_confirm_giant">Confirm (Yes)</string>
-    <string name="btn_skip_calendar">Skip / Vacation</string>
+    <string name="btn_skip_calendar">Holiday</string>
     <string name="btn_pay_upi">Pay via UPI</string>
     <string name="recorded_badge">Recorded</string>
     <string name="empty_route_title">No customers scheduled for delivery</string>
@@ -70,15 +69,14 @@
     <string name="dispute_reason_other">Other reason</string>
     <string name="btn_submit_dispute">Submit Dispute</string>
     <string name="btn_cancel">Cancel</string>
-    <string name="skip_dialog_title">Add Vacation / Skip</string>
-    <string name="skip_from_date">Start Date (YYYY-MM-DD)</string>
-    <string name="skip_to_date">End Date (YYYY-MM-DD)</string>
-    <string name="skip_note">Note (Optional)</string>
-    <string name="btn_save_skip">Save Skip</string>
-    <string name="intent_dialog_title">Pre-order Extra</string>
-    <string name="intent_date">Delivery Date (YYYY-MM-DD)</string>
-    <string name="intent_qty">Quantity</string>
-    <string name="btn_save_intent">Save Pre-order</string>
+    <string name="skip_dialog_title">Holiday: no delivery</string>
+    <string name="skip_from_date">From</string>
+    <string name="skip_to_date">Until</string>
+    <string name="btn_save_skip">Save</string>
+    <string name="intent_dialog_title">Order for a day</string>
+    <string name="intent_date">For which day</string>
+    <string name="intent_qty">How much in all that day</string>
+    <string name="btn_save_intent">Save</string>
     <string name="upi_info_title">UPI Payment</string>
     <string name="upi_screenshot_warning">Screenshots do not count as ledger credit.</string>
     <string name="btn_ok">OK</string>
@@ -142,9 +140,8 @@
     <string name="select_products_hint">Select Products</string>
     <string name="order_total_label">Order Total</string>
     <string name="btn_record_order">Record Order</string>
-    <string name="order_recorded_success">Order recorded successfully!</string>
     <string name="order_select_customer_warning">Please select a customer first</string>
-    <string name="order_select_product_warning">Please select at least one product with quantity &gt; 0</string>
+    <string name="order_select_product_warning">Choose a product and its quantity.</string>
     <string name="dialog_delete_customer_title">Delete Customer</string>
     <string name="dialog_delete_customer_desc">Are you sure you want to delete %s? This customer will be removed from your delivery list and records.</string>
     <string name="btn_delete_confirm">Delete</string>
@@ -163,7 +160,6 @@
     <string name="dialog_void_order_desc">Are you sure you want to cancel this order? The item quantity will be restored to your stock.</string>
     <string name="delivery_status_delivered">Delivered</string>
     <string name="delivery_status_pending">Pending</string>
-    <string name="delivery_no_order">No Order Today</string>
 
     <string name="erp_export_title">ERP Reports &amp; Export</string>
     <string name="erp_export_desc">Generate and export business reports in Excel, PDF, or WhatsApp format.</string>
@@ -243,4 +239,32 @@
     <string name="pin_wait">Too many wrong tries. Wait %1$d seconds.</string>
     <string name="pin_erase">Erase</string>
     <string name="btn_forgot_pin">Forgot PIN? Log in again</string>
+    <string name="plan_holiday">Holiday</string>
+    <string name="plan_order_today">Wants today: %1$s</string>
+    <string name="plan_upcoming_title">Coming days</string>
+    <string name="plan_date_range">%1$s to %2$s</string>
+    <string name="route_stats">Done: %1$d   Left: %2$d   Holiday: %3$d</string>
+    <string name="route_tomorrow">Tomorrow: %1$d on holiday, %2$d orders</string>
+    <string name="khata_total">Total due: %1$s</string>
+    <string name="khata_customers">Customers (%1$d)</string>
+    <string name="khata_due">Due: %1$s</string>
+    <string name="khata_advance">Advance: %1$s</string>
+    <string name="khata_period_net">Left to pay</string>
+    <string name="error_name_missing">Enter the customer\'s name.</string>
+    <string name="error_amount">Enter the amount.</string>
+    <string name="order_customer">Customer</string>
+    <string name="order_choose_customer">Choose a customer</string>
+    <string name="order_change_customer">Change</string>
+    <string name="order_no_customers">No customer found</string>
+    <string name="order_tap_products">Tap to choose products</string>
+    <string name="order_products_chosen">Products chosen: %1$d</string>
+    <string name="order_no_products">No products yet. Add them in the Products tab.</string>
+    <string name="order_stock">Stock: %1$s</string>
+    <string name="order_item_total">Total</string>
+    <string name="order_recorded">Saved for %1$s: %2$s</string>
+    <string name="order_customer_on_holiday">This home is on holiday today.</string>
+    <string name="btn_remove">Remove</string>
+    <string name="refused_dispute_late">The time to dispute this is over.</string>
+    <string name="refused_already_disputed">You have disputed this once already.</string>
+    <string name="refused_changed_since">This delivery has changed since.</string>
 </resources>

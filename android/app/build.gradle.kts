@@ -11,6 +11,10 @@ android {
     namespace = "in.saajhakhata.app"
     compileSdk = 35
 
+    // Where the server runs, for example -Psaajhakhata.serverUrl=https://api.example.in
+    // Without it a debug build uses the server on this computer.
+    val serverUrl = providers.gradleProperty("saajhakhata.serverUrl").getOrElse("")
+
     defaultConfig {
         applicationId = "in.saajhakhata.app"
         minSdk = 24
@@ -19,10 +23,15 @@ android {
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["allowHttp"] = "true"
+        }
         release {
+            manifestPlaceholders["allowHttp"] = "false"
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -41,7 +50,17 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
+    }
+
+    // The migration test reads the committed database versions
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
+
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        doFirst {
+            check(serverUrl.startsWith("https://")) { "A release needs -Psaajhakhata.serverUrl=https://..." }
+        }
     }
 }
 
@@ -90,6 +109,7 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.junit4)
+    androidTestImplementation(libs.androidx.room.testing)
 
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)

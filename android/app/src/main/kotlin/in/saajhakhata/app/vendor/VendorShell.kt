@@ -68,6 +68,8 @@ import `in`.saajhakhata.app.R
 import `in`.saajhakhata.app.link.ShareLoginDialog
 import `in`.saajhakhata.app.security.isDeviceSecure
 import `in`.saajhakhata.app.session.SessionData
+import `in`.saajhakhata.core.design.theme.DisputeYellow
+import `in`.saajhakhata.core.design.theme.OnDisputeYellow
 
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -103,6 +105,10 @@ import `in`.saajhakhata.app.network.model.InviteHelperRequest
 import `in`.saajhakhata.app.network.model.LinkTargetRequest
 import `in`.saajhakhata.app.network.model.UpdateTenantSettingsRequest
 import `in`.saajhakhata.app.session.SessionManager
+import `in`.saajhakhata.app.sync.ui.RefusedChangesCard
+import `in`.saajhakhata.app.util.IstDate
+import `in`.saajhakhata.app.util.formatMoney
+import `in`.saajhakhata.app.util.formatQuantity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -308,7 +314,7 @@ fun VendorShell(
                             IconButton(onClick = { showSettingsDialog = false }) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Close settings"
+                                    contentDescription = stringResource(R.string.btn_close)
                                 )
                             }
                         }
@@ -358,11 +364,17 @@ fun VendorDeliveryScreen(
     val items by db.itemDao().observeActiveItems(tenantId).collectAsState(initial = emptyList())
     val liveEntries by db.ledgerEntryDao().observeLiveByDate(tenantId, todayIst).collectAsState(initial = emptyList())
 
+    val skips by db.homePlanDao().observeSkips(tenantId, todayIst).collectAsState(initial = emptyList())
+    val intents by db.homePlanDao().observeIntents(tenantId, todayIst).collectAsState(initial = emptyList())
+    val onHoliday = remember(skips) { skips.filter { it.fromDate <= todayIst }.map { it.debtorId }.toSet() }
+    val ordersToday = remember(intents) { intents.filter { it.serviceDate == todayIst }.groupBy { it.debtorId } }
+
     val liveEntriesByDebtor = remember(liveEntries) { liveEntries.groupBy { it.debtorId } }
     val itemsById = remember(items) { items.associateBy { it.id } }
     val totalDoors = debtors.size
     val recordedDoors = debtors.count { liveEntriesByDebtor.containsKey(it.id) }
-    val pendingDoors = maxOf(0, totalDoors - recordedDoors)
+    val holidayDoors = debtors.count { it.id in onHoliday && !liveEntriesByDebtor.containsKey(it.id) }
+    val pendingDoors = maxOf(0, totalDoors - recordedDoors - holidayDoors)
 
     Column(
         modifier = Modifier.fillMaxSize()
@@ -412,17 +424,21 @@ fun VendorDeliveryScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = String.format(
-                        Locale.US,
-                        "%s: %d  •  Recorded: %d  •  Pending: %d",
-                        stringResource(R.string.route_stats_prefix),
-                        totalDoors,
-                        recordedDoors,
-                        pendingDoors
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = stringResource(R.string.route_stats, recordedDoors, pendingDoors, holidayDoors),
+                    style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
+                val tomorrow = IstDate.today(plusDays = 1)
+                val awayTomorrow = skips.filter { tomorrow in it.fromDate..it.toDate }.map { it.debtorId }.toSet().size
+                val orderedTomorrow = intents.filter { it.serviceDate == tomorrow }.map { it.debtorId }.toSet().size
+                if (awayTomorrow + orderedTomorrow > 0) {
+                    Text(
+                        text = stringResource(R.string.route_tomorrow, awayTomorrow, orderedTomorrow),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
             }
         }
 
@@ -563,17 +579,35 @@ fun VendorDeliveryScreen(
                                         }
                                     }
                                 } else {
+                                    val isAway = debtor.id in onHoliday
                                     Surface(
                                         shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                        color = if (isAway) DisputeYellow else MaterialTheme.colorScheme.surfaceVariant
                                     ) {
                                         Text(
-                                            text = stringResource(R.string.delivery_no_order),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            text = stringResource(if (isAway) R.string.plan_holiday else R.string.delivery_status_pending),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isAway) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isAway) OnDisputeYellow else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
+                                }
+                            }
+
+                            // What this home asked for today, until it is delivered
+                            if (!isDelivered) {
+                                ordersToday[debtor.id].orEmpty().forEach { order ->
+                                    val item = itemsById[order.itemId]
+                                    Text(
+                                        text = stringResource(
+                                            R.string.plan_order_today,
+                                            "${formatQuantity(order.qtyMilli, item?.unitCode.orEmpty())} ${item?.name.orEmpty()}"
+                                        ),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 8.dp)
+                                    )
                                 }
                             }
 
@@ -592,7 +626,7 @@ fun VendorDeliveryScreen(
                                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
                                         ) {
                                             Text(
-                                                text = "${itm?.name ?: "Item"}: ${formatQuantity(order.qtyMilli, unitCode)}",
+                                                text = "${itm?.name.orEmpty()} ${formatQuantity(order.qtyMilli, unitCode)}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -610,12 +644,6 @@ fun VendorDeliveryScreen(
     }
 }
 
-private fun formatQuantity(qtyMilli: Long, unitCode: String): String {
-    val qty = qtyMilli / 1000.0
-    val formatted = String.format(Locale.US, if (qty % 1.0 == 0.0) "%.0f" else "%.1f", qty)
-    return "$formatted $unitCode"
-}
-
 @Composable
 fun VendorKhataScreen(
     sessionData: SessionData,
@@ -627,9 +655,11 @@ fun VendorKhataScreen(
     val scope = rememberCoroutineScope()
     val tenantId = sessionData.activeTenantId ?: ""
 
-    val debtors by db.debtorDao().observeActiveDebtors(tenantId).collectAsState(initial = emptyList())
+    val customers by db.debtorDao().observeActiveDebtors(tenantId).collectAsState(initial = emptyList())
     val dues by db.debtorDao().observeDues(tenantId).collectAsState(initial = emptyList())
     val dueMap = remember(dues) { dues.associate { it.debtor_id to it.due_paise } }
+
+    val debtors = remember(customers, dueMap) { customers.sortedByDescending { dueMap[it.id] ?: 0L } } // most owed first
 
     val netKhataPaise = dueMap.values.sum()
     val refused by db.syncMutationDao().observeRefused(tenantId).collectAsState(initial = emptyList())
@@ -657,7 +687,7 @@ fun VendorKhataScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Total Khata Balance: ${formatMoney(netKhataPaise)}",
+                    text = stringResource(R.string.khata_total, formatMoney(netKhataPaise)),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -689,7 +719,7 @@ fun VendorKhataScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Customers (${debtors.size})",
+                text = stringResource(R.string.khata_customers, debtors.size),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -788,7 +818,10 @@ fun VendorKhataScreen(
                                 }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Due: ${formatMoney(due)}",
+                                    text = stringResource(
+                                        if (due < 0) R.string.khata_advance else R.string.khata_due,
+                                        formatMoney(kotlin.math.abs(due))
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = if (due > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
@@ -801,17 +834,6 @@ fun VendorKhataScreen(
                                             imageVector = Icons.Default.Share,
                                             contentDescription = stringResource(R.string.link_give_login),
                                             tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { debtorToDelete = debtor },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = stringResource(R.string.dialog_delete_customer_title),
-                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
@@ -867,7 +889,11 @@ fun VendorKhataScreen(
             debtor = debtor,
             sessionData = sessionData,
             onDismiss = { selectedDebtorForHistory = null },
-            onRecordPayment = { d -> selectedDebtorForPayment = d }
+            onRecordPayment = { d -> selectedDebtorForPayment = d },
+            onDelete = {
+                selectedDebtorForHistory = null
+                debtorToDelete = debtor
+            }
         )
     }
 
@@ -950,7 +976,8 @@ private fun CustomerHistoryDialog(
     debtor: DebtorEntity,
     sessionData: SessionData,
     onDismiss: () -> Unit,
-    onRecordPayment: (DebtorEntity) -> Unit
+    onRecordPayment: (DebtorEntity) -> Unit,
+    onDelete: () -> Unit
 ) {
     val context = LocalContext.current
     val db = remember { SaajhaKhataDatabase.getInstance(context) }
@@ -1056,7 +1083,7 @@ private fun CustomerHistoryDialog(
                         }
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.btn_close))
                     }
                 }
 
@@ -1128,7 +1155,7 @@ private fun CustomerHistoryDialog(
                         Column {
                             val netDiff = periodBilledPaise - periodPaidPaise
                             Text(
-                                text = "Period Net",
+                                text = stringResource(R.string.khata_period_net),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1194,7 +1221,7 @@ private fun CustomerHistoryDialog(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = itm?.name ?: "Product",
+                                                    text = itm?.name.orEmpty(),
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
@@ -1204,7 +1231,7 @@ private fun CustomerHistoryDialog(
                                                     color = MaterialTheme.colorScheme.surfaceVariant
                                                 ) {
                                                     Text(
-                                                        text = order.serviceDate,
+                                                        text = IstDate.display(order.serviceDate),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                                                     )
@@ -1378,105 +1405,18 @@ private fun CustomerHistoryDialog(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-/** Changes the server refused, each with the reason. New customers can be sent again; the rest are recorded again. */
-@Composable
-private fun RefusedChangesCard(
-    refused: List<SyncMutationEntity>,
-    names: Map<String, String>,
-    items: List<ItemEntity>,
-    onRetryCustomers: () -> Unit,
-    onDismiss: (clientUuids: List<String>) -> Unit
-) {
-    val (customers, changes) = refused.partition { it.mutationType == SyncMutationEntity.TYPE_DEBTOR_CREATE }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.refused_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            (customers + changes).take(MAX_REFUSED_SHOWN).forEach { mutation ->
-                Text(
-                    text = "${describeChange(mutation, names, items)}: ${stringResource(refusalReason(mutation))}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            if (refused.size > MAX_REFUSED_SHOWN) {
-                Text(
-                    text = stringResource(R.string.refused_more, refused.size - MAX_REFUSED_SHOWN),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            if (changes.any { it.mutationType in setOf(SyncMutationEntity.TYPE_ENTRY_ACTUAL, SyncMutationEntity.TYPE_PAYMENT_CASH) }) {
-                Text(
-                    text = stringResource(R.string.refused_not_counted),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            Row {
-                if (customers.isNotEmpty()) {
-                    TextButton(onClick = onRetryCustomers) {
-                        Text(stringResource(R.string.btn_try_again))
-                    }
-                }
-                if (changes.isNotEmpty()) {
-                    // Only the ones on screen, so none disappears unseen
-                    val shown = (customers + changes).take(MAX_REFUSED_SHOWN).filter { it in changes }
-                    TextButton(
-                        enabled = shown.isNotEmpty(),
-                        onClick = { onDismiss(shown.map { it.clientUuid }) }
-                    ) {
-                        Text(stringResource(R.string.btn_remove_from_list))
+                    if (sessionData.activeRole == "OWNER") {
+                        TextButton(onClick = onDelete, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                            Text(
+                                text = stringResource(R.string.dialog_delete_customer_title),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
         }
     }
-}
-
-private const val MAX_REFUSED_SHOWN = 5
-
-/** For example "Meena Verma, 2026-12-24, 1.5 L Milk". */
-private fun describeChange(mutation: SyncMutationEntity, names: Map<String, String>, items: List<ItemEntity>): String {
-    val payload = Json.parseToJsonElement(mutation.payloadJson).jsonObject
-    fun text(key: String) = payload[key]?.jsonPrimitive?.contentOrNull
-    val item = items.firstOrNull { it.id == text("item_id") }
-    val quantity = text("qty_milli")?.toLongOrNull()?.let { "${formatQuantity(it, item?.unitCode.orEmpty())} ${item?.name.orEmpty()}" }
-    val amount = text("amount_paise")?.toLongOrNull()?.let { formatMoney(it) }
-    return listOf(names[text("debtor_id") ?: mutation.clientUuid], mutation.serviceDate, quantity, amount)
-        .mapNotNull { it?.trim()?.ifBlank { null } }
-        .joinToString(", ")
-}
-
-private fun refusalReason(mutation: SyncMutationEntity): Int = when (mutation.conflictRule ?: mutation.errorCode) {
-    "PLAN_LIMIT" -> R.string.refused_plan_limit
-    "PHONE_EXISTS" -> R.string.refused_phone_exists
-    "INVALID_PHONE" -> R.string.refused_invalid_phone
-    "SUBSCRIPTION_EXPIRED", "NO_SUBSCRIPTION" -> R.string.refused_subscription
-    "FORBIDDEN" -> R.string.refused_not_owner
-    "HELPER_CASH_DISABLED" -> R.string.refused_helper_cash
-    "OTHER_RECORDER_LIVE" -> R.string.refused_other_recorder
-    "NEEDS_CORRECTION" -> R.string.refused_needs_correction
-    "RATE_CHANGED" -> R.string.refused_rate_changed
-    "SERVICE_DATE_OUTSIDE_WINDOW" -> R.string.refused_old_date
-    "DEBTOR_NOT_FOUND" -> R.string.refused_customer_missing
-    else -> R.string.refused_other
 }
 
 @Composable
@@ -1491,6 +1431,8 @@ private fun AddCustomerDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     val phoneExistsMessage = stringResource(R.string.refused_phone_exists)
+    val nameMissingMessage = stringResource(R.string.error_name_missing)
+    val invalidPhoneMessage = stringResource(R.string.refused_invalid_phone)
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -1542,11 +1484,11 @@ private fun AddCustomerDialog(
                 onClick = {
                     val trimmedName = nameInput.trim()
                     if (trimmedName.isBlank()) {
-                        errorMessage = "Enter customer name"
+                        errorMessage = nameMissingMessage
                         return@Button
                     }
                     if (phoneInput.length != 10) {
-                        errorMessage = "Enter valid 10-digit mobile number"
+                        errorMessage = invalidPhoneMessage
                         return@Button
                     }
                     if (phoneInput in usedPhones) {
@@ -1763,6 +1705,7 @@ private fun RecordCashDialog(
 ) {
     var amountInput by remember { mutableStateOf(if (currentDuePaise > 0) (currentDuePaise / 100).toString() else "") }
     var notesInput by remember { mutableStateOf("") }
+    val invalidAmountMessage = stringResource(R.string.error_amount)
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val quickAmounts = listOf(100L, 200L, 500L)
@@ -1782,7 +1725,7 @@ private fun RecordCashDialog(
                 )
                 if (currentDuePaise > 0) {
                     Text(
-                        text = "Due: ${formatMoney(currentDuePaise)}",
+                        text = stringResource(R.string.khata_due, formatMoney(currentDuePaise)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -1843,7 +1786,7 @@ private fun RecordCashDialog(
                 onClick = {
                     val amountLong = amountInput.toLongOrNull() ?: 0L
                     if (amountLong <= 0L) {
-                        errorMessage = "Enter valid amount"
+                        errorMessage = invalidAmountMessage
                         return@Button
                     }
                     val amountPaise = amountLong * 100L
@@ -1861,11 +1804,6 @@ private fun RecordCashDialog(
     )
 }
 
-private fun formatMoney(amountPaise: Long): String {
-    val rupees = amountPaise / 100.0
-    return String.format(Locale.US, "₹%,.2f", rupees)
-}
-
 @Composable
 fun VendorSettingsScreen(
     sessionData: SessionData,
@@ -1880,6 +1818,7 @@ fun VendorSettingsScreen(
 
     var helpers by remember { mutableStateOf<List<HelperDto>>(emptyList()) }
     var helperCanCash by remember { mutableStateOf(false) }
+    val tryAgainMessage = stringResource(R.string.error_try_again)
     var isLoadingHelpers by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var helperToRevoke by remember { mutableStateOf<HelperDto?>(null) }
@@ -1917,26 +1856,6 @@ fun VendorSettingsScreen(
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Account Profile Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Active Role: ${sessionData.activeRole ?: ""}",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Tenant: ${sessionData.activeTenantId ?: ""}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -2199,10 +2118,10 @@ fun VendorSettingsScreen(
                                     }
                                     showInviteDialog = false
                                 } else {
-                                    inviteError = "Failed: ${res.code()}"
+                                    inviteError = tryAgainMessage
                                 }
                             } catch (e: Exception) {
-                                inviteError = e.localizedMessage ?: "Network error"
+                                inviteError = tryAgainMessage
                             } finally {
                                 isSubmitting = false
                             }

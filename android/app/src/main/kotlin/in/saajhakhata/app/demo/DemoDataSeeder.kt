@@ -2,10 +2,13 @@ package `in`.saajhakhata.app.demo
 
 import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
+import `in`.saajhakhata.app.data.local.entity.IntentEntity
 import `in`.saajhakhata.app.data.local.entity.ItemEntity
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
+import `in`.saajhakhata.app.data.local.entity.SkipEntity
 import `in`.saajhakhata.app.network.model.RoleClaimDto
 import `in`.saajhakhata.app.session.SessionManager
+import `in`.saajhakhata.app.util.IstDate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -140,6 +143,16 @@ object DemoDataSeeder {
             )
         )
         db.ledgerEntryDao().upsertAll(entries)
+
+        db.homePlanDao().upsertSkips(
+            listOf(SkipEntity("demo-skip-sunita", DEMO_TENANT_ID, "demo-debtor-sunita", today, IstDate.today(plusDays = 3)))
+        )
+        db.homePlanDao().upsertIntents(
+            listOf(
+                IntentEntity(DEMO_TENANT_ID, "demo-debtor-amit", "item-milk", today, 2500L),
+                IntentEntity(DEMO_TENANT_ID, DEMO_DEBTOR_ID_RAJESH, "item-milk", IstDate.today(plusDays = 1), 3000L)
+            )
+        )
 
         // 4. Save Dual-Role Session (Vendor + Household)
         val roles = listOf(

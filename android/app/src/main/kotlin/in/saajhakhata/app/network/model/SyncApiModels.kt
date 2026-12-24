@@ -114,7 +114,25 @@ data class SnapshotResponse(
     val items: List<ItemSnapshotDto>,
     val debtors: List<DebtorSnapshotDto>,
     val entries: List<EntrySnapshotDto>,
-    val payments: List<PaymentSnapshotDto> = emptyList()
+    val payments: List<PaymentSnapshotDto> = emptyList(),
+    val skips: List<SkipSnapshotDto> = emptyList(),
+    val intents: List<IntentSnapshotDto> = emptyList()
+)
+
+@Serializable
+data class SkipSnapshotDto(
+    val id: String,
+    val debtor_id: String,
+    val from_date: String,
+    val to_date: String
+)
+
+@Serializable
+data class IntentSnapshotDto(
+    val debtor_id: String,
+    val item_id: String,
+    val service_date: String,
+    val qty_milli: Long
 )
 
 @Serializable

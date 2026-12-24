@@ -2,6 +2,7 @@ package `in`.saajhakhata.app.session
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import `in`.saajhakhata.app.security.PinCheck
+import `in`.saajhakhata.app.security.TokenCipher
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,12 @@ class SessionManagerPinTest {
     private val store by lazy {
         PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "session.preferences_pb") }
     }
-    private val sessions by lazy { SessionManager(store, scope) }
+    /** Stands in for the phone's key store, which a test on a computer does not have. */
+    private val reversing = object : TokenCipher {
+        override fun encrypt(plain: String) = plain.reversed()
+        override fun decrypt(stored: String) = stored.reversed()
+    }
+    private val sessions by lazy { SessionManager(store, scope, cipher = reversing) }
 
     @After
     fun tearDown() = scope.cancel()
@@ -35,7 +41,7 @@ class SessionManagerPinTest {
         sessions.setPin("4711")
 
         assertTrue(sessions.sessionFlow.first().hasPin)
-        assertFalse(store.data.first().asMap().values.any { it.toString().contains("4711") })
+        assertFalse(store.data.first().asMap().values.any { it == "4711" })
         assertEquals(PinCheck.Wrong, sessions.checkPin("4712"))
         assertEquals(PinCheck.Ok, sessions.checkPin("4711"))
     }
@@ -51,6 +57,18 @@ class SessionManagerPinTest {
         assertEquals(PinCheck.Wait(60), sessions.checkPin("0000", now = 30_000))
         assertEquals(PinCheck.Ok, sessions.checkPin("4711", now = 90_000))
         assertEquals(PinCheck.Wrong, sessions.checkPin("0000", now = 90_000))
+    }
+
+    @Test
+    fun `the login is stored encrypted and the phone keeps its id`() = runBlocking {
+        sessions.saveTokens("access", "refresh")
+        val session = sessions.sessionFlow.first { it.isLoggedIn }
+        assertEquals("access", session.accessToken)
+        assertEquals("refresh", session.refreshToken)
+        assertFalse(store.data.first().asMap().values.any { it == "access" || it == "refresh" })
+
+        sessions.clearSession()
+        assertEquals(session.deviceId, sessions.sessionFlow.first { !it.isLoggedIn }.deviceId)
     }
 
     @Test

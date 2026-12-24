@@ -24,14 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -49,7 +46,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -76,6 +72,8 @@ import `in`.saajhakhata.app.session.SessionData
 import `in`.saajhakhata.app.sync.SyncEngine
 import `in`.saajhakhata.app.sync.SyncWorker
 import `in`.saajhakhata.app.util.MoneyMath
+import `in`.saajhakhata.app.util.formatMoney
+import `in`.saajhakhata.app.util.formatQuantity
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -123,13 +121,28 @@ fun VendorOrderScreen(
     // Screen State
     var searchQuery by remember { mutableStateOf("") }
     var selectedCustomer by remember { mutableStateOf<DebtorEntity?>(null) }
-    var customerToDelete by remember { mutableStateOf<DebtorEntity?>(null) }
 
     // Multi-product selection
     var isProductDropdownExpanded by remember { mutableStateOf(false) }
     var selectedItemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val quantityInputs = remember { mutableStateMapOf<String, String>() }
     var isSubmitting by remember { mutableStateOf(false) }
+
+    val skips by db.homePlanDao().observeSkips(tenantId, todayIst).collectAsState(initial = emptyList())
+    val intents by db.homePlanDao().observeIntents(tenantId, todayIst).collectAsState(initial = emptyList())
+    val invalidQuantityMessage = stringResource(R.string.order_select_product_warning)
+    val recordedMessage = stringResource(R.string.order_recorded)
+    val notRecordedMessage = stringResource(R.string.error_try_again)
+
+    /** Starts with what the home asked for today, so the vendor only confirms it. */
+    fun select(debtor: DebtorEntity) {
+        selectedCustomer = debtor
+        searchQuery = ""
+        focusManager.clearFocus()
+        val asked = intents.filter { it.debtorId == debtor.id && it.serviceDate == todayIst && it.qtyMilli > 0 }
+        selectedItemIds = asked.map { it.itemId }.toSet()
+        asked.forEach { quantityInputs[it.itemId] = formatQuantity(it.qtyMilli, "") }
+    }
 
     // Filter debtors based on search query
     val filteredDebtors = remember(debtors, searchQuery) {
@@ -192,7 +205,7 @@ fun VendorOrderScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = if (selectedCustomer != null) "Selected Customer" else "Select Customer",
+                            text = stringResource(if (selectedCustomer != null) R.string.order_customer else R.string.order_choose_customer),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -222,7 +235,7 @@ fun VendorOrderScreen(
                                         IconButton(onClick = { searchQuery = "" }) {
                                             Icon(
                                                 imageVector = Icons.Default.Clear,
-                                                contentDescription = "Clear search"
+                                                contentDescription = stringResource(R.string.pin_erase)
                                             )
                                         }
                                     }
@@ -240,7 +253,7 @@ fun VendorOrderScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = if (searchQuery.isEmpty()) "No customers available" else "No customers found for \"$searchQuery\"",
+                                        text = stringResource(R.string.order_no_customers),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -258,9 +271,7 @@ fun VendorOrderScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable {
-                                                    selectedCustomer = debtor
-                                                    searchQuery = ""
-                                                    focusManager.clearFocus()
+                                                    select(debtor)
                                                 },
                                             shape = RoundedCornerShape(10.dp)
                                         ) {
@@ -301,21 +312,6 @@ fun VendorOrderScreen(
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )
                                                         }
-                                                    }
-                                                }
-
-                                                // Delete customer button with confirmation
-                                                if (sessionData.activeRole == "OWNER") {
-                                                    IconButton(
-                                                        onClick = { customerToDelete = debtor },
-                                                        modifier = Modifier.size(36.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Delete,
-                                                            contentDescription = stringResource(R.string.dialog_delete_customer_title),
-                                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
                                                     }
                                                 }
                                             }
@@ -374,23 +370,6 @@ fun VendorOrderScreen(
                                     }
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        // Delete customer button
-                                        if (sessionData.activeRole == "OWNER") {
-                                            IconButton(
-                                                onClick = { customerToDelete = customer },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Delete,
-                                                    contentDescription = stringResource(R.string.dialog_delete_customer_title),
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.width(4.dp))
-
                                         OutlinedButton(
                                             onClick = {
                                                 selectedCustomer = null
@@ -399,13 +378,22 @@ fun VendorOrderScreen(
                                             },
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
-                                            Text("Change", style = MaterialTheme.typography.labelMedium)
+                                            Text(stringResource(R.string.order_change_customer), style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                }
+
+                if (skips.any { it.debtorId == selectedCustomer?.id && it.fromDate <= todayIst }) {
+                    Text(
+                        text = stringResource(R.string.order_customer_on_holiday),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 // If customer is selected, show Product Multi-Select and Quantity inputs
@@ -446,7 +434,7 @@ fun VendorOrderScreen(
                                 ) {
                                     val count = selectedItemIds.size
                                     Text(
-                                        text = if (count == 0) "Tap to select products..." else "$count product${if (count > 1) "s" else ""} selected",
+                                        text = if (count == 0) stringResource(R.string.order_tap_products) else stringResource(R.string.order_products_chosen, count),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = if (count == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                                         fontWeight = if (count == 0) FontWeight.Normal else FontWeight.SemiBold
@@ -475,7 +463,7 @@ fun VendorOrderScreen(
                                     ) {
                                         if (activeItems.isEmpty()) {
                                             Text(
-                                                text = "No products found. Add products in Products tab.",
+                                                text = stringResource(R.string.order_no_products),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(8.dp)
@@ -539,7 +527,7 @@ fun VendorOrderScreen(
                                                             color = if (stock > 0L) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
                                                         ) {
                                                             Text(
-                                                                text = "Stock: ${formatUnitQty(stock.toDouble() / 1000.0)} ${item.unitCode}",
+                                                                text = stringResource(R.string.order_stock, formatQuantity(stock, item.unitCode)),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                             )
@@ -571,7 +559,7 @@ fun VendorOrderScreen(
                                             trailingIcon = {
                                                 Icon(
                                                     imageVector = Icons.Default.Close,
-                                                    contentDescription = "Remove product",
+                                                    contentDescription = stringResource(R.string.btn_remove),
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
@@ -626,7 +614,7 @@ fun VendorOrderScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "₹${"%.2f".format(Locale.US, item.defaultRatePaise / 100.0)} per ${item.unitCode}",
+                                                text = "₹${"%.2f".format(Locale.US, item.defaultRatePaise / 100.0)} / ${item.unitCode}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -642,7 +630,7 @@ fun VendorOrderScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
-                                                contentDescription = "Remove",
+                                                contentDescription = stringResource(R.string.btn_remove),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -727,7 +715,7 @@ fun VendorOrderScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Item Total:",
+                                            text = stringResource(R.string.order_item_total),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -761,7 +749,7 @@ fun VendorOrderScreen(
                                     modifier = Modifier.size(32.dp)
                                 )
                                 Text(
-                                    text = "Select products above to add items to this customer's order",
+                                    text = stringResource(R.string.order_tap_products),
                                     style = MaterialTheme.typography.bodyMedium,
                                     textAlign = TextAlign.Center,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -820,7 +808,7 @@ fun VendorOrderScreen(
                                 val customer = selectedCustomer ?: return@Button
                                 if (selectedItemIds.isEmpty() || orderTotalPaise <= 0L) {
                                     scope.launch {
-                                        snackbarHostState.showSnackbar("Please select products and enter a valid quantity")
+                                        snackbarHostState.showSnackbar(invalidQuantityMessage)
                                     }
                                     return@Button
                                 }
@@ -865,7 +853,7 @@ fun VendorOrderScreen(
                                         // Trigger sync worker
                                         SyncWorker.enqueueExpedited(context)
 
-                                        val successMsg = "Order recorded for ${customer.name} (₹${"%.2f".format(Locale.US, orderTotalPaise / 100.0)})"
+                                        val successMsg = recordedMessage.format(customer.name, formatMoney(orderTotalPaise))
                                         snackbarHostState.showSnackbar(successMsg)
 
                                         // Reset selection ready for next customer order
@@ -874,7 +862,7 @@ fun VendorOrderScreen(
                                         selectedCustomer = null
                                     } catch (e: Exception) {
                                         Log.e("VendorOrderScreen", "Error recording order", e)
-                                        snackbarHostState.showSnackbar("Error recording order: ${e.message}")
+                                        snackbarHostState.showSnackbar(notRecordedMessage)
                                     } finally {
                                         isSubmitting = false
                                     }
@@ -906,57 +894,5 @@ fun VendorOrderScreen(
                 }
             }
         }
-    }
-
-    // Safety Confirmation Dialog for Customer Deletion
-    if (customerToDelete != null) {
-        val target = customerToDelete!!
-        AlertDialog(
-            onDismissRequest = { customerToDelete = null },
-            title = {
-                Text(
-                    text = stringResource(R.string.dialog_delete_customer_title),
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = stringResource(R.string.dialog_delete_customer_desc, target.name),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val debtorId = target.id
-                        customerToDelete = null
-                        scope.launch {
-                            syncEngine.deleteDebtorOptimistic(tenantId, debtorId)
-                            SyncWorker.enqueueExpedited(context)
-                            if (selectedCustomer?.id == debtorId) {
-                                selectedCustomer = null
-                                selectedItemIds = emptySet()
-                                quantityInputs.clear()
-                            }
-                            snackbarHostState.showSnackbar("Customer deleted")
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text(
-                        text = stringResource(R.string.btn_delete_confirm),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onError
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { customerToDelete = null }) {
-                    Text(text = stringResource(R.string.btn_cancel))
-                }
-            }
-        )
     }
 }

@@ -85,6 +85,7 @@ data class SyncMutationEntity(
         const val TYPE_SKIP_UPSERT = "SKIP_UPSERT"
         const val TYPE_SKIP_DELETE = "SKIP_DELETE"
         const val TYPE_INTENT_UPSERT = "INTENT_UPSERT"
+        const val TYPE_INTENT_DELETE = "INTENT_DELETE"
         const val TYPE_PAYMENT_CASH = "PAYMENT_CASH"
         const val TYPE_ENTRY_CONFIRM = "ENTRY_CONFIRM"
         const val TYPE_ENTRY_DISPUTE = "ENTRY_DISPUTE"

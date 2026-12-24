@@ -2,15 +2,18 @@ package `in`.saajhakhata.app.sync
 
 import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
 import `in`.saajhakhata.app.data.local.dao.DebtorDao
+import `in`.saajhakhata.app.data.local.dao.HomePlanDao
 import `in`.saajhakhata.app.data.local.dao.ItemDao
 import `in`.saajhakhata.app.data.local.dao.LedgerEntryDao
 import `in`.saajhakhata.app.data.local.dao.PaymentDao
 import `in`.saajhakhata.app.data.local.dao.SyncMutationDao
 import `in`.saajhakhata.app.data.local.dao.SyncStateDao
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
+import `in`.saajhakhata.app.data.local.entity.IntentEntity
 import `in`.saajhakhata.app.data.local.entity.ItemEntity
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
 import `in`.saajhakhata.app.data.local.entity.PaymentEntity
+import `in`.saajhakhata.app.data.local.entity.SkipEntity
 import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
 import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
 import `in`.saajhakhata.app.network.api.SyncApiService
@@ -53,6 +56,7 @@ class SyncEngineTest {
     private val debtorDao = mockk<DebtorDao>(relaxed = true)
     private val syncStateDao = mockk<SyncStateDao>(relaxed = true)
     private val paymentDao = mockk<PaymentDao>(relaxed = true)
+    private val homePlanDao = mockk<HomePlanDao>(relaxed = true)
     private val syncApiService = mockk<SyncApiService>()
     private val sessionManager = mockk<SessionManager>(relaxed = true)
 
@@ -70,6 +74,7 @@ class SyncEngineTest {
         every { database.debtorDao() } returns debtorDao
         every { database.syncStateDao() } returns syncStateDao
         every { database.paymentDao() } returns paymentDao
+        every { database.homePlanDao() } returns homePlanDao
 
         coEvery { mutationDao.getUnsavedDebtorIds(any()) } returns emptyList()
 
@@ -553,5 +558,51 @@ class SyncEngineTest {
         // Owes 30.00 after paying 50.00, so 80.00 before that payment
         coVerify { debtorDao.upsertAll(match { it.single().balancePaise == 8000L }) }
         coVerify { paymentDao.upsertAll(match { it.single().postedAt == 86_400_000L && it.single().amountPaise == 5000L }) }
+    }
+
+    private fun event(op: String, rowPk: String, payload: String) =
+        SyncEventDto(rev = 8, visibility = "DEBTOR", op = op, row_pk = rowPk, payload = Json.parseToJsonElement(payload))
+
+    @Test
+    fun `holidays, orders and new prices from the server are stored`() = runTest {
+        coEvery { syncStateDao.getSyncState(tenantId) } returns SyncStateEntity(tenantId = tenantId, syncRev = 7)
+        // As the server writes them, with fields this phone does not use
+        val skip = """{"id":"s1","tenant_id":"t","debtor_id":"$debtorId","from_date":"2026-12-25","to_date":"2026-12-28","note":null,"created_by":"u"}"""
+        val order = """{"id":"i1","debtor_id":"$debtorId","item_id":"$itemId","service_date":"2026-12-25","qty_milli":2500,"source":"WHATSAPP"}"""
+        val item = """{"id":"$itemId","sku":"milk","name":"Milk","unit_code":"L","step_milli":500,"max_qty_milli":1000000000,"default_rate_paise":6600}"""
+        coEvery { syncApiService.pull(7) } returns Response.success(
+            PullResponse(
+                events = listOf(
+                    event("UPSERT_SKIP", "s1", skip), event("UPSERT_INTENT", "i1", order), event("UPSERT_ITEM", itemId, item),
+                    event("DELETE_SKIP", "s0", """{"id":"s0"}"""), event("DELETE_INTENT", "i1", order)
+                ),
+                latest_rev = 8, has_more = false
+            )
+        )
+
+        assertTrue(syncEngine.performPull(tenantId).isSuccess)
+
+        coVerify { homePlanDao.upsertSkips(listOf(SkipEntity("s1", tenantId, debtorId, "2026-12-25", "2026-12-28"))) }
+        coVerify { homePlanDao.upsertIntents(listOf(IntentEntity(tenantId, debtorId, itemId, "2026-12-25", 2500))) }
+        coVerify { itemDao.upsert(match { it.defaultRatePaise == 6600L && it.stepMilli == 500L }) }
+        coVerify { homePlanDao.deleteSkip("s0") }
+        coVerify { homePlanDao.deleteIntent(tenantId, debtorId, itemId, "2026-12-25") }
+    }
+
+    @Test
+    fun `a holiday shows at once under the id the server will use, and goes away if refused`() = runTest {
+        val queued = slot<SyncMutationEntity>()
+        coEvery { mutationDao.insert(capture(queued)) } returns Unit
+        syncEngine.recordSkipOptimistic(tenantId, debtorId, "2026-12-25", "2026-12-28")
+
+        val id = queued.captured.clientUuid
+        coVerify { homePlanDao.upsertSkips(listOf(SkipEntity(id, tenantId, debtorId, "2026-12-25", "2026-12-28"))) }
+
+        coEvery { mutationDao.getPendingMutations(tenantId) } returns listOf(queued.captured)
+        coEvery { syncApiService.push(any()) } returns Response.success(
+            PushResponse(listOf(MutationResultDto(id, "REJECTED", error_code = "INVALID_DATA")), "", "", 1)
+        )
+        syncEngine.performPush(tenantId)
+        coVerify { homePlanDao.deleteSkip(id) }
     }
 }

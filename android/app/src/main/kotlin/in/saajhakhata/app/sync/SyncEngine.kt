@@ -3,15 +3,20 @@ package `in`.saajhakhata.app.sync
 import android.content.Context
 import `in`.saajhakhata.app.data.local.SaajhaKhataDatabase
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
+import `in`.saajhakhata.app.data.local.entity.IntentEntity
 import `in`.saajhakhata.app.data.local.entity.ItemEntity
 import `in`.saajhakhata.app.data.local.entity.LedgerEntryEntity
 import `in`.saajhakhata.app.data.local.entity.PaymentEntity
+import `in`.saajhakhata.app.data.local.entity.SkipEntity
 import `in`.saajhakhata.app.data.local.entity.SyncMutationEntity
 import `in`.saajhakhata.app.data.local.entity.SyncStateEntity
 import `in`.saajhakhata.app.network.ApiClient
 import `in`.saajhakhata.app.network.api.SyncApiService
+import `in`.saajhakhata.app.network.model.IntentSnapshotDto
+import `in`.saajhakhata.app.network.model.ItemSnapshotDto
 import `in`.saajhakhata.app.network.model.MutationDto
 import `in`.saajhakhata.app.network.model.PushRequest
+import `in`.saajhakhata.app.network.model.SkipSnapshotDto
 import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.util.HashUtils
 import `in`.saajhakhata.app.util.MoneyMath
@@ -19,6 +24,7 @@ import `in`.saajhakhata.app.util.UuidV7
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -40,6 +46,7 @@ class SyncEngine(
     private val debtorDao = database.debtorDao()
     private val paymentDao = database.paymentDao()
     private val syncStateDao = database.syncStateDao()
+    private val homePlanDao = database.homePlanDao()
 
     /**
      * Records a morning route actual optimistically before UI success (§11, K7, K16).
@@ -206,86 +213,52 @@ class SyncEngine(
         return clientUuid
     }
 
-    /**
-     * Records a vacation skip window optimistically (§10, §11).
-     */
-    suspend fun recordSkipOptimistic(
-        tenantId: String,
-        debtorId: String,
-        fromDate: String,
-        toDate: String,
-        note: String? = null
-    ): String {
-        val now = System.currentTimeMillis()
-        val clientUuid = UuidV7.newString()
-
-        val payload = buildJsonObject {
+    /** A home's holiday. The dairy sees it after the next sync. */
+    suspend fun recordSkipOptimistic(tenantId: String, debtorId: String, fromDate: String, toDate: String) {
+        val payloadJson = buildJsonObject {
             put("debtor_id", debtorId)
             put("from_date", fromDate)
             put("to_date", toDate)
-            put("note", note ?: "")
-            put("occurred_at", formatIsoUtc(now))
-        }
-        val payloadJson = payload.toString()
-        val payloadHash = HashUtils.sha256Hex(payloadJson)
-
-        val mutation = SyncMutationEntity(
-            clientUuid = clientUuid,
-            tenantId = tenantId,
-            mutationType = SyncMutationEntity.TYPE_SKIP_UPSERT,
-            serviceDate = fromDate,
-            payloadJson = payloadJson,
-            payloadHash = payloadHash,
-            baseRowVersion = null,
-            clientTs = now,
-            status = SyncMutationEntity.STATUS_PENDING,
-            createdAt = now,
-            updatedAt = now
-        )
-        mutationDao.insert(mutation)
-
-        return clientUuid
+        }.toString()
+        val id = enqueue(tenantId, SyncMutationEntity.TYPE_SKIP_UPSERT, payloadJson, fromDate)
+        homePlanDao.upsertSkips(listOf(SkipEntity(id, tenantId, debtorId, fromDate, toDate)))
     }
 
-    /**
-     * Records a pre-order delivery intent optimistically (§9, §11).
-     */
+    suspend fun deleteSkipOptimistic(skip: SkipEntity) {
+        homePlanDao.deleteSkip(skip.id)
+        val payloadJson = buildJsonObject {
+            put("debtor_id", skip.debtorId)
+            put("skip_id", skip.id)
+        }.toString()
+        enqueue(skip.tenantId, SyncMutationEntity.TYPE_SKIP_DELETE, payloadJson)
+    }
+
+    /** What a home wants on one day. A second order for the same item and day replaces the first. */
     suspend fun recordIntentOptimistic(
         tenantId: String,
         debtorId: String,
         itemId: String,
         serviceDate: String,
         qtyMilli: Long
-    ): String {
-        val now = System.currentTimeMillis()
-        val clientUuid = UuidV7.newString()
-
-        val payload = buildJsonObject {
+    ) {
+        val payloadJson = buildJsonObject {
             put("debtor_id", debtorId)
             put("item_id", itemId)
             put("service_date", serviceDate)
             put("qty_milli", qtyMilli)
-            put("occurred_at", formatIsoUtc(now))
-        }
-        val payloadJson = payload.toString()
-        val payloadHash = HashUtils.sha256Hex(payloadJson)
+        }.toString()
+        enqueue(tenantId, SyncMutationEntity.TYPE_INTENT_UPSERT, payloadJson, serviceDate)
+        homePlanDao.upsertIntents(listOf(IntentEntity(tenantId, debtorId, itemId, serviceDate, qtyMilli)))
+    }
 
-        val mutation = SyncMutationEntity(
-            clientUuid = clientUuid,
-            tenantId = tenantId,
-            mutationType = SyncMutationEntity.TYPE_INTENT_UPSERT,
-            serviceDate = serviceDate,
-            payloadJson = payloadJson,
-            payloadHash = payloadHash,
-            baseRowVersion = null,
-            clientTs = now,
-            status = SyncMutationEntity.STATUS_PENDING,
-            createdAt = now,
-            updatedAt = now
-        )
-        mutationDao.insert(mutation)
-
-        return clientUuid
+    suspend fun deleteIntentOptimistic(intent: IntentEntity) {
+        homePlanDao.deleteIntent(intent.tenantId, intent.debtorId, intent.itemId, intent.serviceDate)
+        val payloadJson = buildJsonObject {
+            put("debtor_id", intent.debtorId)
+            put("item_id", intent.itemId)
+            put("service_date", intent.serviceDate)
+        }.toString()
+        enqueue(intent.tenantId, SyncMutationEntity.TYPE_INTENT_DELETE, payloadJson, intent.serviceDate)
     }
 
     /**
@@ -412,6 +385,8 @@ class SyncEngine(
     private suspend fun removeDebtorLocally(tenantId: String, debtorId: String) {
         ledgerEntryDao.voidAllForDebtor(tenantId, debtorId)
         paymentDao.deleteForDebtor(tenantId, debtorId)
+        homePlanDao.deleteSkipsOf(tenantId, debtorId)
+        homePlanDao.deleteIntentsOf(tenantId, debtorId)
         debtorDao.delete(tenantId, debtorId)
     }
 
@@ -421,11 +396,12 @@ class SyncEngine(
         itemDao.updateStock(tenantId, item.id, stock + entry.qtyMilli)
     }
 
-    private suspend fun enqueue(tenantId: String, type: String, payloadJson: String, serviceDate: String? = null) {
+    private suspend fun enqueue(tenantId: String, type: String, payloadJson: String, serviceDate: String? = null): String {
         val now = System.currentTimeMillis()
+        val clientUuid = UuidV7.newString()
         mutationDao.insert(
             SyncMutationEntity(
-                clientUuid = UuidV7.newString(),
+                clientUuid = clientUuid,
                 tenantId = tenantId,
                 mutationType = type,
                 serviceDate = serviceDate,
@@ -436,6 +412,7 @@ class SyncEngine(
                 updatedAt = now
             )
         )
+        return clientUuid
     }
 
     /**
@@ -457,6 +434,22 @@ class SyncEngine(
             pushed += pushBatch(batch).getOrElse { return Result.failure(it) }
         }
         return Result.success(pushed)
+    }
+
+    /** Puts back what this phone already showed as done. */
+    private suspend fun undoRefused(mutation: SyncMutationEntity, errorCode: String?, now: Long) {
+        fun text(key: String) = payloadText(mutation, key).orEmpty()
+        when (mutation.mutationType) {
+            SyncMutationEntity.TYPE_ENTRY_VOID ->
+                if (errorCode == "FORBIDDEN") ledgerEntryDao.undoVoid(text("entry_id"), now)
+            SyncMutationEntity.TYPE_ENTRY_DISPUTE ->
+                if (errorCode == "DISPUTE_WINDOW_EXPIRED") {
+                    ledgerEntryDao.updateConfirmState(text("entry_id"), LedgerEntryEntity.STATE_LOCKED, now)
+                }
+            SyncMutationEntity.TYPE_SKIP_UPSERT -> homePlanDao.deleteSkip(mutation.clientUuid)
+            SyncMutationEntity.TYPE_INTENT_UPSERT ->
+                homePlanDao.deleteIntent(mutation.tenantId, text("debtor_id"), text("item_id"), text("service_date"))
+        }
     }
 
     private fun debtorIdOf(mutation: SyncMutationEntity): String? = payloadText(mutation, "debtor_id")
@@ -529,11 +522,7 @@ class SyncEngine(
                         )
                         ledgerEntryDao.updateSyncRejected(res.client_uuid, now)
                         paymentDao.updateSyncRejected(res.client_uuid, now)
-                        if (res.error_code == "FORBIDDEN") {
-                            pending.firstOrNull { it.clientUuid == res.client_uuid && it.mutationType == SyncMutationEntity.TYPE_ENTRY_VOID }
-                                ?.let { payloadText(it, "entry_id") }
-                                ?.let { ledgerEntryDao.undoVoid(it, now) }
-                        }
+                        pending.firstOrNull { it.clientUuid == res.client_uuid }?.let { undoRefused(it, res.error_code, now) }
                     }
                 }
             }
@@ -635,6 +624,23 @@ class SyncEngine(
                         val entryId = event.row_pk ?: continue
                         ledgerEntryDao.updateConfirmState(entryId, LedgerEntryEntity.STATE_LOCKED, now)
                     }
+                    "UPSERT_SKIP" -> {
+                        val skip = json.decodeFromJsonElement<SkipSnapshotDto>(event.payload)
+                        homePlanDao.upsertSkips(listOf(skip.toEntity(tenantId)))
+                    }
+                    "DELETE_SKIP" -> homePlanDao.deleteSkip(event.row_pk ?: continue)
+                    "UPSERT_INTENT" -> {
+                        val intent = json.decodeFromJsonElement<IntentSnapshotDto>(event.payload)
+                        homePlanDao.upsertIntents(listOf(intent.toEntity(tenantId)))
+                    }
+                    "DELETE_INTENT" -> {
+                        val intent = json.decodeFromJsonElement<IntentSnapshotDto>(event.payload)
+                        homePlanDao.deleteIntent(tenantId, intent.debtor_id, intent.item_id, intent.service_date)
+                    }
+                    "UPSERT_ITEM" -> {
+                        val item = json.decodeFromJsonElement<ItemSnapshotDto>(event.payload)
+                        itemDao.upsert(item.toEntity(tenantId))
+                    }
                     "PAYMENT_POSTED" -> {
                         val payloadObj = event.payload.jsonObject
                         val paymentId = payloadObj["id"]?.jsonPrimitive?.content ?: event.row_pk ?: continue
@@ -702,20 +708,7 @@ class SyncEngine(
             val now = System.currentTimeMillis()
 
             // 1. Items
-            val itemEntities = snapshot.items.map {
-                ItemEntity(
-                    id = it.id,
-                    tenantId = tenantId,
-                    sku = it.sku,
-                    name = it.name,
-                    unitCode = it.unit_code,
-                    stepMilli = it.step_milli,
-                    defaultRatePaise = it.default_rate_paise,
-                    maxQtyMilli = it.max_qty_milli,
-                    isActive = true
-                )
-            }
-            itemDao.upsertAll(itemEntities)
+            itemDao.upsertAll(snapshot.items.map { it.toEntity(tenantId) })
 
             // 2. Debtors. The server's balance covers everything ever billed and paid. The entries and
             // payments stored below are counted again from this phone, so only what came before them is kept here.
@@ -779,7 +772,11 @@ class SyncEngine(
                 }
             )
 
-            // 5. Sync state
+            // 5. Holidays and orders
+            homePlanDao.upsertSkips(snapshot.skips.map { it.toEntity(tenantId) })
+            homePlanDao.upsertIntents(snapshot.intents.map { it.toEntity(tenantId) })
+
+            // 6. Sync state
             syncStateDao.upsert(
                 SyncStateEntity(
                     tenantId = tenantId,
@@ -814,6 +811,22 @@ class SyncEngine(
         return Result.success(Unit)
     }
 
+    private fun ItemSnapshotDto.toEntity(tenantId: String) = ItemEntity(
+        id = id,
+        tenantId = tenantId,
+        sku = sku,
+        name = name,
+        unitCode = unit_code,
+        stepMilli = step_milli,
+        defaultRatePaise = default_rate_paise,
+        maxQtyMilli = max_qty_milli
+    )
+
+    private fun SkipSnapshotDto.toEntity(tenantId: String) = SkipEntity(id, tenantId, debtor_id, from_date, to_date)
+
+    private fun IntentSnapshotDto.toEntity(tenantId: String) =
+        IntentEntity(tenantId, debtor_id, item_id, service_date, qty_milli)
+
     /** Reads the seconds and earlier, which is all a payment's date needs. */
     private fun parseIsoUtc(iso: String?): Long? {
         val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
@@ -831,6 +844,7 @@ class SyncEngine(
 
     companion object {
         private const val PUSH_BATCH = 200
+        private val json = Json { ignoreUnknownKeys = true }
 
         @Volatile
         private var INSTANCE: SyncEngine? = null

@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import `in`.saajhakhata.app.network.model.RoleClaimDto
+import `in`.saajhakhata.app.security.KeystoreTokenCipher
 import `in`.saajhakhata.app.security.Pin
 import `in`.saajhakhata.app.security.PinCheck
+import `in`.saajhakhata.app.security.TokenCipher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -54,7 +57,8 @@ data class SessionData(
 class SessionManager(
     private val dataStore: DataStore<Preferences>,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
-    private val json: Json = Json { ignoreUnknownKeys = true }
+    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val cipher: TokenCipher = KeystoreTokenCipher()
 ) {
     companion object {
         val KEY_DEVICE_ID = stringPreferencesKey("device_id")
@@ -81,11 +85,11 @@ class SessionManager(
         }
     }
 
+    /** Saved at the first start. The server ties a login to it, so it must stay the same. */
+    private val newDeviceId = UUID.randomUUID().toString()
+
     val sessionFlow: Flow<SessionData> = dataStore.data.map { prefs ->
-        val existingDeviceId = prefs[KEY_DEVICE_ID] ?: run {
-            // If device id is absent, generate and persist synchronously or on next edit
-            UUID.randomUUID().toString()
-        }
+        val existingDeviceId = prefs[KEY_DEVICE_ID] ?: newDeviceId
 
         val rolesJson = prefs[KEY_ROLES_JSON]
         val roles = if (!rolesJson.isNullOrBlank()) {
@@ -100,8 +104,8 @@ class SessionManager(
 
         SessionData(
             deviceId = existingDeviceId,
-            accessToken = prefs[KEY_ACCESS_TOKEN],
-            refreshToken = prefs[KEY_REFRESH_TOKEN],
+            accessToken = prefs[KEY_ACCESS_TOKEN]?.let(cipher::decrypt),
+            refreshToken = prefs[KEY_REFRESH_TOKEN]?.let(cipher::decrypt),
             roles = roles,
             activeTenantId = prefs[KEY_ACTIVE_TENANT_ID],
             activeRole = prefs[KEY_ACTIVE_ROLE],
@@ -120,15 +124,15 @@ class SessionManager(
             } catch (e: Exception) {
                 null
             }
-            val devId = initialPrefs?.get(KEY_DEVICE_ID) ?: UUID.randomUUID().toString()
+            val devId = initialPrefs?.get(KEY_DEVICE_ID) ?: newDeviceId
             val roles = initialPrefs?.get(KEY_ROLES_JSON)?.let {
                 try { json.decodeFromString<List<RoleClaimDto>>(it) } catch (e: Exception) { emptyList() }
             } ?: emptyList()
 
             SessionData(
                 deviceId = devId,
-                accessToken = initialPrefs?.get(KEY_ACCESS_TOKEN),
-                refreshToken = initialPrefs?.get(KEY_REFRESH_TOKEN),
+                accessToken = initialPrefs?.get(KEY_ACCESS_TOKEN)?.let(cipher::decrypt),
+                refreshToken = initialPrefs?.get(KEY_REFRESH_TOKEN)?.let(cipher::decrypt),
                 roles = roles,
                 activeTenantId = initialPrefs?.get(KEY_ACTIVE_TENANT_ID),
                 activeRole = initialPrefs?.get(KEY_ACTIVE_ROLE),
@@ -138,6 +142,12 @@ class SessionManager(
             )
         }
     )
+
+    init {
+        scope.launch {
+            dataStore.edit { prefs -> if (prefs[KEY_DEVICE_ID] == null) prefs[KEY_DEVICE_ID] = newDeviceId }
+        }
+    }
 
     fun getSession(): SessionData = sessionState.value
 
@@ -163,8 +173,8 @@ class SessionManager(
             if (prefs[KEY_DEVICE_ID] == null) {
                 prefs[KEY_DEVICE_ID] = sessionState.value.deviceId
             }
-            prefs[KEY_ACCESS_TOKEN] = accessToken
-            prefs[KEY_REFRESH_TOKEN] = refreshToken
+            prefs[KEY_ACCESS_TOKEN] = cipher.encrypt(accessToken)
+            prefs[KEY_REFRESH_TOKEN] = cipher.encrypt(refreshToken)
             if (roles != null) {
                 prefs[KEY_ROLES_JSON] = json.encodeToString(roles)
                 // If active role/tenant not set yet, pick first role
