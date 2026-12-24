@@ -39,7 +39,11 @@ export SAAJHAKHATA_OTP_PROVIDER=mock   # local only; sends no SMS
 
 On Windows PowerShell, use `$env:SAAJHAKHATA_JWT_SECRET = "<at least 32 random characters>"` and `$env:SAAJHAKHATA_OTP_PROVIDER = "mock"`.
 
-For real logins, set `SAAJHAKHATA_OTP_PROVIDER=firebase` and `GOOGLE_APPLICATION_CREDENTIALS` to the path of the Firebase service account key. Firebase then sends the login codes, and push notifications use the same key. Keep the key outside the repository.
+For real logins, set `SAAJHAKHATA_OTP_PROVIDER=firebase` and `GOOGLE_APPLICATION_CREDENTIALS` to the path of the Firebase service account key. The server then checks the owner's Google login with Firebase, and push notifications use the same key. Keep the key outside the repository.
+
+Google login also needs, in the Firebase console, Google turned on under Authentication and the app's SHA-1 fingerprint added. It works on the free plan and sends no SMS.
+
+Set `SAAJHAKHATA_PUBLIC_URL` to the address phones use to reach the server, such as `https://api.example.in`. Login links and QR codes for homes and helpers start with it; the default is `http://localhost:8080`.
 
 Webhooks reject every call until `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `RAZORPAY_WEBHOOK_SECRET` are set.
 

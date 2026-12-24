@@ -48,7 +48,7 @@ We charge the **vendor** (trial → monthly/yearly via Razorpay UPI Autopay, GST
 - A vendor-only app the household never sees (back to two books).
 - Treating a WhatsApp “2L” as a delivery (it is a wish).
 - Blocking the morning round on network.
-- Designing every screen as if the vendor is illiterate. Vendors in this market are literate phone users who already do the math; a helper is optional.
+- Assuming the vendor reads and types easily. He does the math himself, but many vendors and homes read little: big buttons, few words, nothing to type at login. A helper is optional.
 
 ---
 
@@ -76,7 +76,7 @@ We charge the **vendor** (trial → monthly/yearly via Razorpay UPI Autopay, GST
 - Loans, BNPL, credit scoring.
 - iOS, web app, vendor desktop (a static Play-privacy URL is allowed and required).
 - General kirana POS (barcode, GST slab, stock, multi-counter).
-- Illiterate-vendor-only UX (voice-first, helper-mandatory).
+- Voice-first or helper-mandatory UX.
 - Taking a **cut** of household UPI collections. Gateway MDR is **platform COGS**, not deducted from the household’s ledger credit. Our take-rate is ₹0 in v1.
 - LLM parsing of WhatsApp (deterministic parser only).
 - Negative `ledger_entry` amounts or reversing-entry bookkeeping.
@@ -102,7 +102,7 @@ We charge the **vendor** (trial → monthly/yearly via Razorpay UPI Autopay, GST
 | --- | --- | --- |
 | K1 | **Internal working name: साझा खाता (SaajhaKhata).** Package `in.saajhakhata.app`. Play listing title is replaceable before upload. **Not trademark-cleared.** `tenant.vertical` (default `milk`) owns vendor-noun copy. | Names the trust object, not the vertical. Survives kirana. No `DOODHWALA` role enum. Final Play name is an owner listing decision, not an engineering rename. |
 | K2 | **Kotlin everywhere: Android Kotlin 2.0 + backend Kotlin 2.0 / Spring Boot 3.4 on JRE 21 + virtual threads. PostgreSQL 16, Redis 7. Persistence = Spring Data JDBC + Flyway. Not Java sources, not jOOQ, not JPA.** | One language for a small team. JDBC SQL we can read. jOOQ is a second query DSL we will not staff. |
-| K3 | **Identity = E.164 phone. OTP via MSG91 (DLT) + our JWT. FCM is not identity.** | Firebase Phone Auth is ~₹5/SMS in India vs ~₹0.20 MSG91; TRAI DLT is mandatory; we own the user row. |
+| K3 | **Identity = the owner's Google account, or a one-time login link the owner gives to a home or helper, + our JWT. No OTP in the app. FCM is not identity.** | Many users will not manage a phone number and a code, and every SMS costs money. The phone number stays the contact for WhatsApp. OTP endpoints remain on the server, unused by the app. |
 | K4 | **One platform WABA number (Meta Cloud API, direct). Not per-vendor WABA in v1.** Display name (Devanagari **साझा खाता** vs Latin **SaajhaKhata**) is chosen **at WABA apply time**, not now. Does not block Android/backend. | A doodhwala will not complete Meta KYC. Binding is sender phone → household membership. |
 | K5 | **Razorpay for vendor SaaS (UPI Autopay) and household UPI Payment Links. No Play Billing in v1 — do not add it now.** Closed testing / free APK is fine. Lawyer Play-policy sentence comes later; it does not block Autopay code. No platform cut of collections. Cashfree is the named fallback, not a dual-write. | Owner decision: proceed with Razorpay Autopay. Vendors pay UPI, not Play cards. |
 | K6 | **Household UPI: commit `payment(status=LINK_OPEN, gateway_link_id=NULL)` **before** any Razorpay HTTP. Success → UPDATE `gateway_link_id`/`short_url`. Definite 4xx reject → cancel link if known, then `VOID_LINK`. Timeout/5xx/unknown → **leave `LINK_OPEN`**, do not create a second link; reuse `idempotency_key`. Official post is `payment.captured` on `/hooks/razorpay/collect`, which UPDATEs that row to `POSTED` by `notes.payment_id` even if `gateway_link_id` is still null. Billing webhooks never write `payment` rows. Screenshot is never a posting source. Cash = vendor-recorded `POSTED`. Ledger credit = **gross**; MDR is platform COGS funded from **company float**, never deducted from the debtor or from the vendor payout.** | Razorpay-success + DB-commit-fail must still credit the household. Timeout+VOID_LINK would mint a second payable link. |
@@ -112,7 +112,7 @@ We charge the **vendor** (trial → monthly/yearly via Razorpay UPI Autopay, GST
 | K10 | **Money is `BIGINT` paise. Qty is `BIGINT` milli-units (1000 = 1.000 of `item.unit_code`). Half-up via `Math.multiplyExact`. Client must not send `rate_paise` or `amount_paise`; server snapshots `debtor_item.rate_paise`. Reject `qty_milli < 0`, `qty_milli > COALESCE(item.max_qty_milli, 1_000_000_000)`, `rate_paise <= 0`.** | Paneer-in-grams (200 g = 200000 milli) and kirana kg must not 422 at a 1000-unit cap written for litres. |
 | K11 | **Business calendar is `Asia/Kolkata`. `service_date` is an IST date.** Route default = IST today; today-1 until 11:00 IST; owner backdates in `[today-31, today]`. **Future actuals are 422.** Future **intents** allowed through today+14. | A 00:30 UTC write is still “today’s round”. Intents cover pre-records; actuals do not. |
 | K12 | **Plan gating in the API from day one.** Household confirm/dispute/intent/skip are **never** blocked by vendor non-pay. Vendor mutations follow grace then read-only. | Shared book must still close. |
-| K13 | **minSdk 24, targetSdk 35, Compose Material 3, Hindi default with in-app English toggle. Device lock required to show route/ledger.** | Cheap Androids; stolen-phone blast radius. |
+| K13 | **minSdk 24, targetSdk 35, Compose Material 3, Hindi default with in-app English toggle. Vendors open the ledger with the phone's own lock, or a 4-digit app PIN where the phone has none.** | Cheap Androids; stolen-phone blast radius. |
 | K14 | **Household collections: platform Razorpay merchant. Vendor payout = **gross** from a **company float** RazorpayX account (topped up), T+1. MDR booked as COGS against that float, not against `payment.amount_paise`. Two P1 identities (never `gross - payouts - MDR = 0`): (1) `sum(POSTED UPI_GATEWAY gross) - sum(payouts_gross) = 0`; (2) `sum(Razorpay settlement net) + sum(MDR reports) - sum(POSTED gross) = 0`. Float: `Δfloat = -payouts_gross + settlement_net + company_topup`. Alert if settlement+float < next batch. ₹0 platform cut. Production `upi_collect` **off until a lawyer writes yes.** App, cash, WhatsApp, bills still ship. **Do not switch to Alternative H** unless later told. Route/linked accounts remains a named alternative, not the plan.** | Owner decision: keep the flag off; do not redesign collect onto sub-merchants. Razorpay settles net. |
 | K15 | **Repo at `D:\Coding\Milkis` with two Gradle builds (`android/`, `backend/`), no root composite. CI runs each working-directory separately.** | Android Studio opens `android/` cleanly. Composites were unspecified. |
 | K16 | **IDs are UUIDv7 in Room, JSON, and Postgres `UUID`. Not ULID, not `CHAR(26)`.** | Time-sortable, native `uuid` type, Moshi-friendly. Generated on device before UI success. |
@@ -130,7 +130,7 @@ We charge the **vendor** (trial → monthly/yearly via Razorpay UPI Autopay, GST
 
 ### 1. Product shape
 
-One Play Store listing, one APK, role selected after OTP:
+One Play Store listing, one APK, role known from the login:
 
 - If the phone is a **vendor_owner** or **vendor_helper** on a tenant → vendor shell.
 - If the phone is a **household member** on one or more tenants → household shell (tenant picker if many).
@@ -274,7 +274,7 @@ Android client is **handwritten Retrofit in `core/data`**. OpenAPI is generated 
 | --- | --- | --- |
 | Android UI | Kotlin 2.0, Jetpack Compose, Material 3, Compose Navigation | World-class UI; large type via one scale |
 | DI | Hilt | Standard |
-| Local DB | Room (SQLite). SQLCipher **not** in v1. Device lock required; tokens in Android Keystore | Offline-first; encryption tax deferred |
+| Local DB | Room (SQLite). SQLCipher **not** in v1. Vendor ledger behind the phone lock or an app PIN; tokens in Android Keystore (not done yet: they are in DataStore) | Offline-first; encryption tax deferred |
 | Sync jobs | WorkManager (expedited on route screen). Refresh token **single-flight** (`Mutex`) | Survives 6am process death; no concurrent refresh reuse |
 | Prefs | DataStore | |
 | Network | OkHttp + Retrofit + Moshi | |
@@ -300,7 +300,7 @@ Section 4 is the **target** stack once there is paying vendor volume. Before tha
 | Backend hosting | **Cloud Run** (GCP free tier: 2M requests/mo, scales to zero) | Same platform as the target (`asia-south1`), not a different stack — just staying inside its free allotment. `min-instances=0` acceptable pre-launch. | Raise `min-instances` to 2 for the 04:30–09:00 IST burst once real vendor volume exists. No code change. |
 | Database | **Neon** (serverless Postgres 16, free tier, branching) | Real Postgres — Flyway migrations, `Spring Data JDBC`, partial unique indexes, and range partitions all run unmodified. Avoid Supabase/Firebase as the database; they are not source-of-truth-compatible with K7/K17/K20. | `pg_dump`/`pg_restore` (or logical replication) to **Cloud SQL** `db-custom-8-32768` when scale numbers (§5) require it. Same engine, same migrations. |
 | Cache / locks | **Upstash Redis** (serverless, free tier, pay-per-request) | Matches the low, bursty usage of the route-snapshot/lock pattern (§5) better than an always-on free box. | Swap connection string to **GCP Memorystore** at volume. No code change (still Redis). |
-| Auth (OTP) | **Firebase Phone Auth**, *not* MSG91, during bootstrap | MSG91 requires TRAI DLT template registration — paperwork/lead time not worth doing pre-users. Firebase OTP works immediately on a free quota; higher per-SMS cost is negligible at low volume. | Swap to **MSG91** (K3) once DLT registration is complete and vendor volume justifies the cost difference. Isolate behind a single `OtpSender` interface from day one so this is a one-adapter swap, not a rewrite. |
+| Auth | **Google sign-in through Firebase** for owners, login links for everyone else (§12) | Free, no SMS, nothing to type | OTP can return through the `OtpSender` interface if a paid SMS route is wanted |
 | Monitoring / errors | **Sentry** free tier (~5k events/mo), both Android and backend, plus Cloud Run's built-in free logs/metrics | Catches the payment/webhook edge cases designed against in K6/K7 (timeout-vs-4xx, unposted captures) before users report them, without standing up an observability stack pre-revenue. | Add OpenTelemetry → **GCP Cloud Monitoring/Trace/Logging** (§4) once the p95/SLO metrics in §5 need real dashboards and alerting. Sentry can stay permanently for error tracking — it is not replaced, only supplemented. |
 | Version control / CI | **GitHub** (free private repos; free Actions minutes) | Already matches the repo layout in §3 (`android.yml`, `backend.yml` as separate working directories). Nothing to change. | Add paid Actions minutes or GitHub Team only if CI volume or seat count outgrows the free tier. |
 | Static frontend (Play Store privacy page) | **Cloudflare Pages** or **GitHub Pages** for `saajhakhata.in/privacy` | Free, static, zero maintenance — this is the one page required in v1 per §"Non-goals" (no web app, but a privacy URL is required). | Only relevant if the future web port (mentioned as later work) is built — that graduates to a real framework, unrelated to the mobile/API stack. |
@@ -421,7 +421,7 @@ Source of truth = **mutation × role**. Owner FCM on every helper `PAYMENT_CASH`
 | Change `route_seq` | yes | **no** | no |
 | `GET` own ledger / route | yes | yes (full tenant) | own debtor |
 
-Revoke helper: `membership.status = REVOKED`; access `jti` denylisted in Redis `sess:deny:{jti}` until expiry (15 min). Refresh family revoked. WorkManager’s next call gets 401 → OTP. Denylist is **mandatory**.
+Revoke helper: `membership.status = REVOKED`; access `jti` denylisted in Redis `sess:deny:{jti}` until expiry (15 min). Refresh family revoked. WorkManager’s next call gets 401 → login screen. Denylist is **mandatory**.
 
 No third role in v1. One household phone per debtor. Extra family phones = v1.1.
 
@@ -717,15 +717,29 @@ Writer **rejects** (test + CHECK in app) any `visibility='TENANT'` payload whose
 
 `result` ∈ `APPLIED | DUPLICATE | CONFLICT | REJECTED`. Push response also includes `server_time`, `ist_today`, `tenant_rev`.
 
-### 12. Auth (phone OTP)
+### 12. Auth (Google for owners, links for everyone else)
 
-**Provider: MSG91 Send OTP / Verify OTP**, DLT header e.g. `SAAJHA`:
+Nobody types a number or a code.
 
-`{#var#} is your SaajhaKhata OTP. Do not share. साझा खाता`
+**Owner:** taps the Google account already on the phone. Firebase gives an ID token, `POST /v1/auth/firebase/verify` checks it and returns our tokens. The user row is keyed by the Firebase uid and has no phone. A new owner confirms the dairy's name, which creates it with `POST /v1/tenants`.
 
-Why not Firebase / Twilio: same as K3.
+**Home or helper:** the owner taps the share icon on their row and sends a link on WhatsApp from his own number, or shows it as a QR.
 
-**E.164 normalize (single function, used by OTP, contacts, WA):**
+1. `POST /v1/links { debtor_id | helper_id }`, owner only → `<public-url>/j#<code>`. The code follows `#`, so it is never in a request or a server log. Only its hash is stored.
+2. One use, 7 days. A new link ends the last unused one. The same phone may repeat the call for 10 minutes, in case the first answer was lost.
+3. `GET /j` is a small page whose button opens the app. The app's own scanner reads the QR directly.
+4. Logged out: `POST /v1/auth/link { code, device_id }` creates the user and the session. Logged in: after a yes, `POST /v1/links/accept { code }` adds the role to that user.
+5. `POST /v1/links/cancel`, removing a helper or deleting a customer ends the link and the logins made with it; an access token lives at most 15 minutes longer.
+
+Whoever opens an unused link first gets in. The owner sees how many phones are connected and can stop them all.
+
+**Tokens:** access JWT **15 min**, refresh **30 days** hashed in `device_session`. Claims: `sub`, `phone` (may be missing), `roles: [{tenant_id, role, debtor_id}]` (debtor_id **required** for household role, omitted for vendor roles), `ver`. **No selected `tid` in the token.** Refresh is a hashed jti family: reuse of a rotated refresh → revoke family, 401, log in again. Android: `Mutex` single-flight.
+
+**App lock:** see "App lock" under the Android screens.
+
+**OTP** (`/v1/auth/otp/*`, `OtpSender`) stays on the server and is not used by the app. Never log OTP.
+
+**E.164 normalize (single function, used by contacts, WA and OTP):**
 
 ```kotlin
 fun normalizeInE164(raw: String): String? {
@@ -744,21 +758,6 @@ fun normalizeInE164(raw: String): String? {
 ```
 
 Meta `from` `9198…` (no plus) normalizes to `+9198…`. Reject anything that does not match `^\+91[6-9]\d{9}$`.
-
-Flow:
-
-1. `POST /v1/auth/otp/start { phone, device_id, play_integrity_token }`.
-2. Redis: 5 sends / phone / hour, 10 / device / hour, 30 / IP / hour. **Play Integrity required on start if `device_id` has no `device_session` (unknown device = 0 failures).** Known devices: Integrity after 2 failures. MSG91 DND/VOIP filters on; we also reject phones that fail the E.164 regex (covers most non-mobile).
-3. OTP HMAC in Redis `otp:{phone}` TTL 10 min. Never log OTP.
-4. `POST /v1/auth/otp/verify` → access JWT **15 min**, refresh **30 days** hashed in `device_session`.
-5. JWT claims: `sub`, `phone`, `roles: [{tenant_id, role, debtor_id}]` (debtor_id **required** for household role, omitted for vendor roles), `ver`. **No selected `tid` in the token.**
-6. Refresh: hashed jti family. Reuse of a rotated refresh → revoke family, 401, force OTP. Android: `Mutex` single-flight.
-
-New vendor: `POST /v1/tenants` after OTP. Household first install: match `membership.phone`, attach `user_id`, snapshot.
-
-SMS Retriever API; no `READ_SMS`. Invite SMS fallback via MSG91.
-
-**Phone change:** not in v1. Documented as v1.1 `POST /me/phone-change` (OTP both numbers). Until then, owner can edit household membership phone (updates the single source of truth).
 
 ### 13. WhatsApp (Cloud API)
 
@@ -1028,7 +1027,7 @@ Refunds live on **payment** (signed). `ledger_entry.qty_milli` and `amount_paise
 
 **Household home:** आज card lists each pending/in-window line. Giant **हाँ** confirms **all** `PENDING_CONFIRM` on `[today-1, today]` (matches WA bare confirm). **गलत is per-line** (one row, one button). If `count > 1` and they somehow hit a leftover bulk control, open a chooser — **never batch-dispute**. Matches WA §9 (picker if several). Month total, skip calendar, UPI button if `LINK_OPEN`.
 
-**Device lock:** if `KeyguardManager.isDeviceSecure == false`, do not show route or ledger; full-screen “फोन में लॉक लगाएँ”. Remote logout in Settings.
+**App lock:** vendors open the app with the phone's fingerprint or lock, asked again after 10 minutes away. Where `KeyguardManager.isDeviceSecure == false` they choose a 4-digit PIN instead: salted PBKDF2 hash, and a growing wait after every fifth wrong try. "Forgot PIN" logs out. Anyone holding a phone with no lock can also use its Google account, so the PIN stops a glance, not a thief. Homes see only their own bill and are not asked. Logging out asks first and says how to come back.
 
 ### 22. API surface
 
@@ -1040,7 +1039,11 @@ Representative paths:
 
 | Method | Path | Body / notes |
 | --- | --- | --- |
-| POST | `/auth/otp/start` | `{phone, device_id, play_integrity_token}` |
+| POST | `/auth/firebase/verify` | `{id_token, device_id}` |
+| POST | `/auth/link` | `{code, device_id}` |
+| POST | `/links`, `/links/cancel` | `{debtor_id}` or `{helper_id}`, owner only |
+| POST | `/links/accept` | `{code}` |
+| POST | `/auth/otp/start` | `{phone, device_id, play_integrity_token}`, not used by the app |
 | POST | `/auth/otp/verify` | `{phone, otp, device_id}` |
 | POST | `/auth/refresh` | `{refresh_token, device_id}` |
 | POST | `/tenants` | `{display_name, city, locale, vertical?}` |
@@ -1158,7 +1161,7 @@ Flyway forward-only. confirm-worker: +2 month partitions; archive DETACH+GCS, **
 | Helper cash pocketing | **High** | Owner FCM every helper cash; `helper_can_cash`; daily digest; cannot UPI-collect |
 | Webhook replay / purpose mix-up | **Critical** | Split URLs; `notes.purpose`; `gateway_event` unique; billing cannot write `payment` |
 | Payment mis-attribution | **Critical** | Match `notes.payment_id` even if `gateway_link_id` is null; status IN (`LINK_OPEN`,`FAILED`,`VOID_LINK`); unique captured `gateway_payment_id`; never match amount+phone |
-| Stolen vendor phone | **Med** | Device lock required; 15 min JWT; remote session revoke; PAN/bank not cached on device |
+| Stolen vendor phone | **Med** | Phone lock or app PIN; 15 min JWT; remote session revoke; PAN/bank not cached on device |
 | Contacts exfil | **Med** | Selected-only; purpose limitation |
 | Invite spam | **High** | Plan caps; daily invite cap; no marketing templates |
 | Refresh reuse (WorkManager) | **Med** | Server family revoke; client Mutex |

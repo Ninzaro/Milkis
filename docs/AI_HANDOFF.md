@@ -46,8 +46,8 @@ The repository has been initialized from scratch and built through **PR 1 to PR 
 ### 1.6 Android Design System & Dual-Role Shells (PR 6 & PR 7)
 - **Design System**: [Theme.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Theme.kt), [Color.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Color.kt) (including `DisputeYellow`), and [Type.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Type.kt) in `android/core/design`.
 - **Localization**: Bilingual strings in [values/strings.xml](file:///d:/Coding/Milkis/android/app/src/main/res/values/strings.xml) and [values-hi/strings.xml](file:///d:/Coding/Milkis/android/app/src/main/res/values-hi/strings.xml).
-- **Device Lock Gate**: [DeviceLockGate.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/security/DeviceLockGate.kt) requiring PIN/pattern/biometric before displaying financial records.
-- **Login Flow**: [PhoneInputScreen.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/auth/ui/PhoneInputScreen.kt), [OtpVerifyScreen.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/auth/ui/OtpVerifyScreen.kt), and [AuthViewModel.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/auth/AuthViewModel.kt) with [SmsRetrieverHelper.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/auth/SmsRetrieverHelper.kt).
+- **App Lock**: `security/AppLock.kt` asks vendors for the fingerprint or phone lock, or a 4-digit PIN (`security/Pin.kt`) when the phone has no lock.
+- **Login Flow**: `auth/ui/LoginScreen.kt`, `auth/GoogleLogin.kt` and `auth/AuthViewModel.kt`. Owners use Google; homes and helpers open a link or QR (`link/`). No OTP in the app.
 - **Dual-Role Shells**: [VendorShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/vendor/VendorShell.kt), [HouseholdShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/household/HouseholdShell.kt), and [RoleSwitcher.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/role/RoleSwitcher.kt).
 - **Network Resiliency**: [TokenAuthenticator.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/network/TokenAuthenticator.kt) using a process-wide `Mutex` for single-flight token refreshing.
 
@@ -160,7 +160,7 @@ Both build systems compile cleanly and 100% of automated tests pass:
 - Tested components:
   - `MoneyMathTest`: Client-side paise calculation and formatting.
   - `UuidV7Test`: Client-side UUIDv7 generation.
-  - `AuthViewModelTest`: UI state progression through phone entry, OTP dispatch, verification, error handling.
+  - `AuthViewModelTest`: Google login, first dairy and login links, with their failures.
   - `TokenAuthenticatorTest`: Single-flight token refreshing using `Mutex` to prevent concurrent refresh reuses.
   - `SyncEngineTest`: Optimistic local entry writing, cash payment recording, mutation log queueing, network push and pull delta application.
 
@@ -237,7 +237,7 @@ flowchart TD
 |---|---|---|
 | **K1** | Naming & Packaging | Internal name **साझा खाता / SaajhaKhata**, package `in.saajhakhata.app`. The domain represents a shared debtor ledger, not a hardcoded "milk app". Copy uses `tenant.vertical` (default `milk`). |
 | **K2** | Language Stack | Kotlin 2.0 everywhere. Backend: Spring Boot 3.4 on JRE 21 with virtual threads enabled, Spring Data JDBC (no JPA, no jOOQ), Flyway migrations. Android: Jetpack Compose Material 3, Room, WorkManager. |
-| **K3** | Identity | E.164 phone number (`+91[6-9]\d{9}`). Phone OTP via pluggable `OtpSender`. Custom JWT; FCM is for notifications only, never identity. |
+| **K3** | Identity | Owner: Google account through Firebase. Home or helper: one-time login link from the owner (design.md §12). Custom JWT; FCM is for notifications only, never identity. |
 | **K6** | UPI Collect & Webhooks | Commit `payment(status=LINK_OPEN, gateway_link_id=NULL)` **before** calling Razorpay. Webhook `/hooks/razorpay/collect` updates the row to `POSTED` by `notes.payment_id`. Ledger credit is **gross**; MDR is platform COGS. Production `upi_collect` flag is **locked OFF** until legal clearance (R1). |
 | **K7** | Offline-First Idempotency | Android generates UUIDv7 `client_uuid` locally. Global idempotency enforced via unpartitioned table `mutation_ack(tenant_id, client_uuid PK)`. Replays with matching payload are idempotent; mismatched payloads return `REJECTED`. |
 | **K8** | Confirm & Dispute Lifecycle | Auto-confirm at 21:00 IST on D+1 (or `now + 24h`). Dispute allowed until 21:00 IST on D+7. After dispute window, entries transition to `LOCKED`. Only one dispute permitted per entry (`dispute_count = 0 -> 1`). |
@@ -322,8 +322,8 @@ flowchart TD
 
 #### UI & Presentation
 - [MainActivity.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/MainActivity.kt): Root entry point managing auth state routing, role shells, and periodic sync scheduling.
-- [AuthViewModel.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/auth/AuthViewModel.kt): ViewModel coordinating mobile number entry, OTP request, verification, and role resolution.
-- [PhoneInputScreen.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/auth/ui/PhoneInputScreen.kt) & [OtpVerifyScreen.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/auth/ui/OtpVerifyScreen.kt): OTP screens.
+- `auth/AuthViewModel.kt`: Google login, first dairy, and opening a login link.
+- `auth/ui/LoginScreen.kt`: login screen and dairy name screen.
 - [RoleSwitcher.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/role/RoleSwitcher.kt): Modal bottom sheet enabling dual-role users (e.g. vendor in morning, household customer in evening) to switch active tenants and roles.
 - [VendorShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/vendor/VendorShell.kt): Scaffold with 4 tabs (Route, Khata, Collect, Settings). `VendorRouteScreen` is fully reactive, observing local Room `debtorDao`, `itemDao`, and `ledgerEntryDao`, rendering delivery cards, Latin-numeral step counters, and optimistic actual entry recording via `SyncEngine`. Observes local sync mutations and conflict counts.
 - [HouseholdShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/household/HouseholdShell.kt): Household view featuring today's delivery status, month-to-date dues, giant confirm button, per-line dispute action, and vacation actions.
