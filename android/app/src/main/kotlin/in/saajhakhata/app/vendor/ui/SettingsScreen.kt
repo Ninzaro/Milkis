@@ -24,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -110,140 +109,135 @@ fun VendorSettingsScreen(
         ) {
             // Staff & Assistants section (Owner only)
             if (isOwner) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.helper_management_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Button(
+                            onClick = { showInviteDialog = true },
+                            contentPadding = PaddingValues(horizontal = 18.dp)
                         ) {
                             Text(
-                                text = stringResource(R.string.helper_management_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                text = stringResource(R.string.helper_invite_button),
+                                style = MaterialTheme.typography.labelMedium
                             )
-                            Button(
-                                onClick = { showInviteDialog = true },
-                                contentPadding = PaddingValues(horizontal = 18.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.helper_invite_button),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                        // Allow cash collection toggle
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    // Allow cash collection toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.helper_cash_toggle_title),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = stringResource(R.string.helper_cash_toggle_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = helperCanCash,
-                                onCheckedChange = { isChecked ->
-                                    helperCanCash = isChecked
-                                    scope.launch {
-                                        try {
-                                            helperApi.updateTenantSettings(
-                                                UpdateTenantSettingsRequest(helper_can_cash = isChecked)
-                                            )
-                                        } catch (e: Exception) {
-                                            helperCanCash = !isChecked
-                                        }
-                                    }
-                                }
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Assistants List
-                        if (helpers.isEmpty() && !isLoadingHelpers) {
                             Text(
-                                text = stringResource(R.string.helper_empty_list),
+                                text = stringResource(R.string.helper_cash_toggle_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(R.string.helper_cash_toggle_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        } else {
-                            helpers.forEach { h ->
-                                val isActive = h.status == "ACTIVE"
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = h.name ?: h.phone,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
+                        }
+                        Switch(
+                            checked = helperCanCash,
+                            onCheckedChange = { isChecked ->
+                                helperCanCash = isChecked
+                                scope.launch {
+                                    try {
+                                        helperApi.updateTenantSettings(
+                                            UpdateTenantSettingsRequest(helper_can_cash = isChecked)
                                         )
-                                        if (!h.name.isNullOrBlank()) {
-                                            Text(
-                                                text = h.phone,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                    } catch (e: Exception) {
+                                        helperCanCash = !isChecked
                                     }
+                                }
+                            }
+                        )
+                    }
 
-                                    Surface(
-                                        shape = MaterialTheme.shapes.extraSmall,
-                                        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Assistants List
+                    if (helpers.isEmpty() && !isLoadingHelpers) {
+                        Text(
+                            text = stringResource(R.string.helper_empty_list),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        helpers.forEach { h ->
+                            val isActive = h.status == "ACTIVE"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = h.name ?: h.phone,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (!h.name.isNullOrBlank()) {
+                                        Text(
+                                            text = h.phone,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                    if (!isActive) {
+                                    Text(
+                                        text = stringResource(R.string.helper_status_revoked),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                if (isActive) {
+                                    IconButton(onClick = { helperToShare = h }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = stringResource(R.string.link_give_login),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { helperToRevoke = h },
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Text(
-                                            text = stringResource(if (isActive) R.string.helper_status_active else R.string.helper_status_revoked),
+                                            text = stringResource(R.string.helper_btn_revoke),
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            color = MaterialTheme.colorScheme.error
                                         )
-                                    }
-
-                                    if (isActive) {
-                                        IconButton(onClick = { helperToShare = h }) {
-                                            Icon(
-                                                imageVector = Icons.Default.Share,
-                                                contentDescription = stringResource(R.string.link_give_login),
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = { helperToRevoke = h },
-                                            contentPadding = PaddingValues(horizontal = 12.dp),
-                                            modifier = Modifier.heightIn(min = 48.dp)
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.helper_btn_revoke),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
 
                 Spacer(modifier = Modifier.height(20.dp))
             }

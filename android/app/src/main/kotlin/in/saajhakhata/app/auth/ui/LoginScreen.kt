@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import `in`.saajhakhata.app.R
 import `in`.saajhakhata.app.auth.AuthUiState
 import `in`.saajhakhata.app.ui.LanguageButton
@@ -47,7 +48,7 @@ fun LoginScreen(
     LoginColumn(uiState, modifier) {
         Text(
             text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.displaySmall,
+            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 44.sp, lineHeight = 54.sp),
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )

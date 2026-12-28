@@ -90,7 +90,6 @@
     <string name="helper_dialog_title">नया सहायक जोड़ें</string>
     <string name="helper_name_label">सहायक का नाम (वैकल्पिक)</string>
     <string name="helper_phone_label">मोबाइल नंबर</string>
-    <string name="helper_status_active">सक्रिय</string>
     <string name="helper_status_revoked">हटाया गया</string>
     <string name="helper_btn_revoke">हटाएं</string>
     <string name="helper_revoke_confirm_title">क्या आप सहायक को हटाना चाहते हैं?</string>

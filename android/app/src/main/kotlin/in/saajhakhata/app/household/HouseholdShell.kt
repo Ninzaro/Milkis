@@ -65,6 +65,7 @@ import `in`.saajhakhata.app.ui.QuietButton
 import `in`.saajhakhata.app.ui.SecondButton
 import `in`.saajhakhata.app.ui.SectionTitle
 import `in`.saajhakhata.app.ui.SumLine
+import `in`.saajhakhata.app.ui.quantityText
 import `in`.saajhakhata.app.ui.rememberToday
 import `in`.saajhakhata.app.ui.ruledBelow
 import `in`.saajhakhata.app.ui.watch
@@ -341,11 +342,20 @@ private fun WrittenLine(entry: LedgerEntryEntity, items: List<ItemEntity>, isBig
     val state = stateOf(listOf(entry))
     Column {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = if (entry.qtyMilli == 0L) stringResource(R.string.round_took_none) else describe(entry.itemId, entry.qtyMilli, items),
-                style = if (isBig && entry.qtyMilli > 0) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.weight(1f)
-            )
+            if (isBig && entry.qtyMilli > 0) {
+                val item = items.firstOrNull { it.id == entry.itemId }
+                Text(
+                    text = quantityText(entry.qtyMilli, item?.unitCode.orEmpty(), item?.label().orEmpty()),
+                    style = MaterialTheme.typography.displayMedium,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Text(
+                    text = if (entry.qtyMilli == 0L) stringResource(R.string.round_took_none) else describe(entry.itemId, entry.qtyMilli, items),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Text(text = formatMoney(entry.amountPaise), style = MaterialTheme.typography.headlineSmall)
         }
         if (entry.isUnanswered) {

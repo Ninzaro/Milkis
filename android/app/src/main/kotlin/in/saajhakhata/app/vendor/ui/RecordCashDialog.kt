@@ -2,11 +2,14 @@ package `in`.saajhakhata.app.vendor.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +31,7 @@ import `in`.saajhakhata.app.R
 import `in`.saajhakhata.app.data.local.entity.DebtorEntity
 import `in`.saajhakhata.app.util.formatMoney
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecordCashDialog(
     debtor: DebtorEntity,
@@ -65,7 +69,7 @@ fun RecordCashDialog(
             }
         },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = amountInput,
                     onValueChange = { input ->
@@ -83,7 +87,7 @@ fun RecordCashDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // Quick chips
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

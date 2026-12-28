@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -197,6 +198,17 @@ fun QuietButton(
     }
 }
 
+/** A big number, then the unit and the product at reading size. The number font has no Hindi letters. */
+@Composable
+fun quantityText(qtyMilli: Long, unitCode: String, itemName: String): AnnotatedString {
+    val small = MaterialTheme.typography.titleLarge
+    return buildAnnotatedString {
+        append(formatQuantity(qtyMilli, ""))
+        withStyle(SpanStyle(fontSize = small.fontSize)) { append(" $unitCode") }
+        if (itemName.isNotEmpty()) withStyle(small.toSpanStyle()) { append(" $itemName") }
+    }
+}
+
 /** Less, the quantity, more. Big enough for a cold thumb. */
 @Composable
 fun QuantityStepper(
@@ -212,13 +224,7 @@ fun QuantityStepper(
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         StepKey("−", stringResource(R.string.qty_less, itemName), enabled = qtyMilli > step) { onChange(qtyMilli - step) }
         Text(
-            text = buildAnnotatedString {
-                append(formatQuantity(qtyMilli, ""))
-                withStyle(SpanStyle(fontSize = MaterialTheme.typography.titleLarge.fontSize)) { append(" $unitCode") }
-                withStyle(
-                    MaterialTheme.typography.titleLarge.toSpanStyle()
-                ) { append(" $itemName") }
-            },
+            text = quantityText(qtyMilli, unitCode, itemName),
             style = numberStyle,
             textAlign = TextAlign.Center,
             modifier = Modifier.weight(1f)

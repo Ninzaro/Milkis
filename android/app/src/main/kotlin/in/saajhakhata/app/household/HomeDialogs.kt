@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -76,7 +78,7 @@ internal fun HolidayDialog(today: String, onDismiss: () -> Unit, onSave: (from: 
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.skip_dialog_title), style = MaterialTheme.typography.headlineSmall) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 DateField(
                     label = stringResource(R.string.skip_from_date),
                     day = from,
@@ -118,7 +120,7 @@ internal fun OrderDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.intent_dialog_title), style = MaterialTheme.typography.headlineSmall) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DateField(
                     label = stringResource(R.string.intent_date),
                     day = date,

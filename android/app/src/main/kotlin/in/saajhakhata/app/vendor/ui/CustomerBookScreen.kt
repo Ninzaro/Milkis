@@ -59,8 +59,8 @@ import `in`.saajhakhata.app.ui.MainButton
 import `in`.saajhakhata.app.ui.QuantityStepper
 import `in`.saajhakhata.app.ui.QuietButton
 import `in`.saajhakhata.app.ui.SecondButton
-import `in`.saajhakhata.app.ui.watch
 import `in`.saajhakhata.app.ui.rememberToday
+import `in`.saajhakhata.app.ui.watch
 import `in`.saajhakhata.app.util.IstDate
 import `in`.saajhakhata.app.util.formatQuantity
 import `in`.saajhakhata.core.design.theme.Book
@@ -299,7 +299,7 @@ private fun WriteDayDialog(what: Writing, items: List<ItemEntity>, onDismiss: ()
         onDismissRequest = onDismiss,
         title = { Text(IstDate.display(what.date), style = MaterialTheme.typography.headlineSmall) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (items.isEmpty()) Text(stringResource(R.string.day_all_written), style = MaterialTheme.typography.bodyLarge)
                 if (items.size > 1) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

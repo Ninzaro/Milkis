@@ -90,7 +90,6 @@
     <string name="helper_dialog_title">Invite New Assistant</string>
     <string name="helper_name_label">Assistant Name (Optional)</string>
     <string name="helper_phone_label">Mobile Number</string>
-    <string name="helper_status_active">Active</string>
     <string name="helper_status_revoked">Revoked</string>
     <string name="helper_btn_revoke">Revoke</string>
     <string name="helper_revoke_confirm_title">Revoke Assistant Access?</string>
