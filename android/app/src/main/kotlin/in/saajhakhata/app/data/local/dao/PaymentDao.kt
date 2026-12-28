@@ -56,6 +56,9 @@ interface PaymentDao {
     """)
     suspend fun getAllDebtorPaidTotals(tenantId: String): List<DebtorPaidTuple>
 
+    @Query("SELECT * FROM payment WHERE tenant_id = :tenantId AND status = 'POSTED' ORDER BY posted_at DESC")
+    fun observePosted(tenantId: String): Flow<List<PaymentEntity>>
+
     // OR REPLACE: a pull may already have stored the server's copy under this id
     @Query("""
         UPDATE OR REPLACE payment 

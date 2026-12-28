@@ -42,7 +42,7 @@ fun RefusedChangesCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = stringResource(R.string.refused_title),
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onErrorContainer
             )
@@ -106,7 +106,7 @@ private fun describeChange(mutation: SyncMutationEntity, names: Map<String, Stri
         else -> null
     }
     val item = items.firstOrNull { it.id == text("item_id") }
-    val quantity = text("qty_milli")?.toLongOrNull()?.let { "${formatQuantity(it, item?.unitCode.orEmpty())} ${item?.name.orEmpty()}" }
+    val quantity = text("qty_milli")?.toLongOrNull()?.let { "${formatQuantity(it, item?.unitCode.orEmpty())} ${item?.label().orEmpty()}" }
     val amount = text("amount_paise")?.toLongOrNull()?.let { formatMoney(it) }
     val day = mutation.serviceDate?.let { IstDate.display(it) }
     return listOf(names[text("debtor_id") ?: mutation.clientUuid], kind, day, quantity, amount)

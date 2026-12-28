@@ -3,8 +3,17 @@ package `in`.saajhakhata.app.util
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import kotlin.math.abs
 
-fun formatMoney(amountPaise: Long): String = String.format(Locale.US, "₹%,.2f", amountPaise / 100.0)
+/** Indian commas, and paise only when there are some: "₹1,23,456" and "₹90.50". */
+fun formatMoney(amountPaise: Long): String {
+    val rupees = (abs(amountPaise) / 100).toString()
+    val head = rupees.dropLast(3)
+    val grouped = if (head.isEmpty()) rupees else head.reversed().chunked(2).joinToString(",").reversed() + "," + rupees.takeLast(3)
+    val paise = abs(amountPaise) % 100
+    val sign = if (amountPaise < 0) "−" else ""
+    return "$sign₹$grouped" + if (paise == 0L) "" else String.format(Locale.US, ".%02d", paise)
+}
 
 /** 1500 is "1.5 L" and 250 is "0.25 L": never rounded, because people compare it with what they got. */
 fun formatQuantity(qtyMilli: Long, unitCode: String): String =

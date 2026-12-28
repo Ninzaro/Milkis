@@ -1,5 +1,6 @@
 package `in`.saajhakhata.app.security
 
+import `in`.saajhakhata.core.design.theme.CoverTheme
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.SystemClock
@@ -130,25 +131,29 @@ fun AppLockGate(
 
     when {
         !isVendor || isDemo -> content()
-        !deviceSecure && !session.hasPin -> PinSetupScreen(
-            onChosen = { pin ->
-                scope.launch {
-                    sessionManager.setPin(pin)
-                    lock.open()
+        !deviceSecure && !session.hasPin -> CoverTheme {
+            PinSetupScreen(
+                onChosen = { pin ->
+                    scope.launch {
+                        sessionManager.setPin(pin)
+                        lock.open()
+                    }
                 }
-            }
-        )
+            )
+        }
         lock.isOpen -> content()
-        !deviceSecure -> PinEntryScreen(
-            check = { sessionManager.checkPin(it) },
-            onOpened = lock::open,
-            footer = {
-                TextButton(onClick = onForgotPin, modifier = Modifier.padding(top = 16.dp)) {
-                    Text(stringResource(R.string.btn_forgot_pin), style = MaterialTheme.typography.titleMedium)
+        !deviceSecure -> CoverTheme {
+            PinEntryScreen(
+                check = { sessionManager.checkPin(it) },
+                onOpened = lock::open,
+                footer = {
+                    TextButton(onClick = onForgotPin, modifier = Modifier.padding(top = 16.dp)) {
+                        Text(stringResource(R.string.btn_forgot_pin), style = MaterialTheme.typography.titleMedium)
+                    }
                 }
-            }
-        )
-        session.fingerprintLock && canAsk -> AppLockScreen(onOpened = lock::open)
+            )
+        }
+        session.fingerprintLock && canAsk -> CoverTheme { AppLockScreen(onOpened = lock::open) }
         else -> content()
     }
 }
@@ -175,7 +180,7 @@ private fun AppLockScreen(onOpened: () -> Unit) {
             Icon(
                 imageVector = Icons.Default.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.size(96.dp)
             )
             Spacer(modifier = Modifier.height(24.dp))

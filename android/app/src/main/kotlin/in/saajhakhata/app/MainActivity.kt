@@ -49,7 +49,10 @@ import `in`.saajhakhata.app.security.AppLockGate
 import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.sync.SyncWorker
 import `in`.saajhakhata.app.ui.AppLanguage
+import `in`.saajhakhata.app.ui.SystemBars
+import `in`.saajhakhata.app.ui.rememberNight
 import `in`.saajhakhata.app.vendor.VendorShell
+import `in`.saajhakhata.core.design.theme.CoverTheme
 import `in`.saajhakhata.core.design.theme.SaajhaKhataTheme
 import kotlinx.coroutines.launch
 
@@ -74,7 +77,9 @@ class MainActivity : FragmentActivity() {
         SyncWorker.enqueuePeriodic(applicationContext)
 
         setContent {
-            SaajhaKhataTheme {
+            val night = rememberNight()
+            SystemBars(this, night)
+            SaajhaKhataTheme(night) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     var confirmLogout by remember { mutableStateOf(false) }
                     val authViewModel = viewModel { AuthViewModel(authApiService, sessionManager) }
@@ -144,34 +149,38 @@ fun SaajhaKhataApp(
 
     if (!sessionData.isLoggedIn) {
         val isDebugBuild = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        LoginScreen(
-            uiState = authUiState,
-            onGoogle = { googleSignInLauncher.launch(GoogleLogin.client(context).signInIntent) },
-            onScanQr = {
-                LoginLink.scan(
-                    context = context,
-                    onCode = authViewModel::onLinkOpened,
-                    onNotOurs = { authViewModel.showError(R.string.error_not_our_qr) },
-                    onError = { authViewModel.showError(R.string.error_try_again) }
-                )
-            },
-            onDemo = if (!isDebugBuild) null else { asVendor ->
-                scope.launch {
-                    DemoDataSeeder.seedAndLoginAsDemo(SaajhaKhataDatabase.getInstance(context), sessionManager, asVendor)
-                }
-            },
-            modifier = modifier
-        )
+        CoverTheme {
+            LoginScreen(
+                uiState = authUiState,
+                onGoogle = { googleSignInLauncher.launch(GoogleLogin.client(context).signInIntent) },
+                onScanQr = {
+                    LoginLink.scan(
+                        context = context,
+                        onCode = authViewModel::onLinkOpened,
+                        onNotOurs = { authViewModel.showError(R.string.error_not_our_qr) },
+                        onError = { authViewModel.showError(R.string.error_try_again) }
+                    )
+                },
+                onDemo = if (!isDebugBuild) null else { asVendor ->
+                    scope.launch {
+                        DemoDataSeeder.seedAndLoginAsDemo(SaajhaKhataDatabase.getInstance(context), sessionManager, asVendor)
+                    }
+                },
+                modifier = modifier
+            )
+        }
         return
     }
 
     if (sessionData.activeTenantId == null) {
-        DairyNameScreen(
-            uiState = authUiState,
-            onContinue = authViewModel::createDairy,
-            onNotVendor = onLogout,
-            modifier = modifier
-        )
+        CoverTheme {
+            DairyNameScreen(
+                uiState = authUiState,
+                onContinue = authViewModel::createDairy,
+                onNotVendor = onLogout,
+                modifier = modifier
+            )
+        }
         return
     }
 

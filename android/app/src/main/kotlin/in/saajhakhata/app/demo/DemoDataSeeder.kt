@@ -9,10 +9,6 @@ import `in`.saajhakhata.app.data.local.entity.SkipEntity
 import `in`.saajhakhata.app.network.model.RoleClaimDto
 import `in`.saajhakhata.app.session.SessionManager
 import `in`.saajhakhata.app.util.IstDate
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 
 object DemoDataSeeder {
     const val DEMO_TENANT_ID = "demo-tenant-123"
@@ -23,9 +19,7 @@ object DemoDataSeeder {
         sessionManager: SessionManager,
         asVendor: Boolean = true
     ) {
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("Asia/Kolkata")
-        }.format(Date())
+        val today = IstDate.today()
 
         // 1. Seed Catalog Items
         val items = listOf(
@@ -33,7 +27,7 @@ object DemoDataSeeder {
                 id = "item-milk",
                 tenantId = DEMO_TENANT_ID,
                 sku = "milk",
-                name = "फूल क्रीम दूध (Full Cream Milk)",
+                name = "दूध (Milk)",
                 unitCode = "L",
                 stepMilli = 500L,
                 defaultRatePaise = 6000L,
@@ -43,7 +37,7 @@ object DemoDataSeeder {
                 id = "item-dahi",
                 tenantId = DEMO_TENANT_ID,
                 sku = "dahi",
-                name = "ताज़ा दही (Fresh Dahi)",
+                name = "दही (Curd)",
                 unitCode = "kg",
                 stepMilli = 500L,
                 defaultRatePaise = 8000L,
@@ -53,8 +47,8 @@ object DemoDataSeeder {
                 id = "item-paneer",
                 tenantId = DEMO_TENANT_ID,
                 sku = "paneer",
-                name = "मलाई पनीर (Malai Paneer)",
-                unitCode = "g",
+                name = "पनीर (Paneer)",
+                unitCode = "kg",
                 stepMilli = 250L,
                 defaultRatePaise = 36000L,
                 isActive = true
@@ -67,8 +61,8 @@ object DemoDataSeeder {
             DebtorEntity(
                 id = DEMO_DEBTOR_ID_RAJESH,
                 tenantId = DEMO_TENANT_ID,
-                name = "राजेश शर्मा (फ्लैट 101)",
-                phone = "8109705411",
+                name = "राजेश शर्मा",
+                phone = "9876543210",
                 routeSeq = 1,
                 balancePaise = 180000L,
                 isActive = true
@@ -76,7 +70,7 @@ object DemoDataSeeder {
             DebtorEntity(
                 id = "demo-debtor-sunita",
                 tenantId = DEMO_TENANT_ID,
-                name = "सुनीता वर्मा (फ्लैट 102)",
+                name = "सुनीता वर्मा",
                 phone = "9876543211",
                 routeSeq = 2,
                 balancePaise = 0L,
@@ -85,7 +79,7 @@ object DemoDataSeeder {
             DebtorEntity(
                 id = "demo-debtor-amit",
                 tenantId = DEMO_TENANT_ID,
-                name = "अमित पाटिल (फ्लैट 201)",
+                name = "अमित पाटिल",
                 phone = "9876543212",
                 routeSeq = 3,
                 balancePaise = 60000L,
@@ -94,7 +88,7 @@ object DemoDataSeeder {
             DebtorEntity(
                 id = "demo-debtor-priya",
                 tenantId = DEMO_TENANT_ID,
-                name = "प्रिया जोशी (फ्लैट 202)",
+                name = "प्रिया जोशी",
                 phone = "9876543213",
                 routeSeq = 4,
                 balancePaise = 120000L,
@@ -103,44 +97,31 @@ object DemoDataSeeder {
         )
         db.debtorDao().upsertAll(debtors)
 
-        // 3. Seed Today's Deliveries
-        val entries = listOf(
-            LedgerEntryEntity(
-                id = "entry-rajesh-today",
-                tenantId = DEMO_TENANT_ID,
-                debtorId = DEMO_DEBTOR_ID_RAJESH,
-                serviceDate = today,
-                itemId = "item-milk",
-                qtyMilli = 1500L,
-                ratePaise = 6000L,
-                amountPaise = 9000L,
-                confirmState = LedgerEntryEntity.STATE_PENDING,
-                syncStatus = LedgerEntryEntity.SYNC_STATUS_SYNCED
-            ),
-            LedgerEntryEntity(
-                id = "entry-sunita-today",
-                tenantId = DEMO_TENANT_ID,
-                debtorId = "demo-debtor-sunita",
-                serviceDate = today,
-                itemId = "item-milk",
-                qtyMilli = 2000L,
-                ratePaise = 6000L,
-                amountPaise = 12000L,
-                confirmState = LedgerEntryEntity.STATE_CONFIRMED,
-                syncStatus = LedgerEntryEntity.SYNC_STATUS_SYNCED
-            ),
-            LedgerEntryEntity(
-                id = "entry-amit-prev",
-                tenantId = DEMO_TENANT_ID,
-                debtorId = "demo-debtor-amit",
-                serviceDate = today,
-                itemId = "item-milk",
-                qtyMilli = 1000L,
-                ratePaise = 6000L,
-                amountPaise = 6000L,
-                confirmState = LedgerEntryEntity.STATE_DISPUTED,
-                syncStatus = LedgerEntryEntity.SYNC_STATUS_SYNCED
-            )
+        // 3. The last ten days, so the round knows what each home usually takes
+        fun milk(debtorId: String, daysAgo: Int, qtyMilli: Long, state: String) = LedgerEntryEntity(
+            id = "$debtorId-$daysAgo",
+            tenantId = DEMO_TENANT_ID,
+            debtorId = debtorId,
+            serviceDate = IstDate.today(plusDays = -daysAgo),
+            itemId = "item-milk",
+            qtyMilli = qtyMilli,
+            ratePaise = 6000L,
+            amountPaise = qtyMilli * 6000L / 1000,
+            confirmState = state,
+            syncStatus = LedgerEntryEntity.SYNC_STATUS_SYNCED
+        )
+        val usual = mapOf(
+            DEMO_DEBTOR_ID_RAJESH to 1500L,
+            "demo-debtor-sunita" to 2000L,
+            "demo-debtor-amit" to 1000L,
+            "demo-debtor-priya" to 500L
+        )
+        val entries = usual.flatMap { (debtorId, qtyMilli) ->
+            (2..10).map { milk(debtorId, it, qtyMilli, LedgerEntryEntity.STATE_CONFIRMED) }
+        } + listOf(
+            milk("demo-debtor-amit", 1, 2000L, LedgerEntryEntity.STATE_DISPUTED),
+            milk("demo-debtor-priya", 1, 500L, LedgerEntryEntity.STATE_PENDING),
+            milk(DEMO_DEBTOR_ID_RAJESH, 0, 1500L, LedgerEntryEntity.STATE_PENDING)
         )
         db.ledgerEntryDao().upsertAll(entries)
 

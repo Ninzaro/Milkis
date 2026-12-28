@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.Locale
 
 /**
  * Local mirror of item catalog.
@@ -45,4 +46,17 @@ data class ItemEntity(
 
     @ColumnInfo(name = "is_active")
     val isActive: Boolean = true
-)
+) {
+    /** The product a dairy starts with. It comes first wherever products are listed. */
+    val isMilk: Boolean get() = sku.startsWith("milk", ignoreCase = true)
+
+    /** The starting products are called "दूध (Milk)". On screen each language shows its own half. */
+    fun label(language: String = Locale.getDefault().language): String {
+        val halves = TWO_NAMES.matchEntire(name) ?: return name
+        return halves.groupValues[if (language == "hi") 1 else 2]
+    }
+
+    private companion object {
+        val TWO_NAMES = Regex("""(.*[\u0900-\u097F].*?)\s*\(([^()]*[A-Za-z][^()]*)\)""")
+    }
+}

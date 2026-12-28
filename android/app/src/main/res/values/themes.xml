@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AppCompat: the fingerprint dialog on Android 7 and 8 needs it. The red cover shows while the app opens. -->
+    <style name="Theme.SaajhaKhata" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/bahi_cover</item>
+    </style>
+</resources>

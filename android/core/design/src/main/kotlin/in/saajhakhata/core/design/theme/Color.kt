@@ -2,39 +2,27 @@ package `in`.saajhakhata.core.design.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Primary Brand: Deep Trusted Indigo / Slate Blue
-val PrimaryLight = Color(0xFF1E40AF)
-val OnPrimaryLight = Color(0xFFFFFFFF)
-val PrimaryContainerLight = Color(0xFFDBEAFE)
-val OnPrimaryContainerLight = Color(0xFF1E3A8A)
+// The vendor's own ledger: a red cover, milk-white pages, blue pen, black ink.
 
-val PrimaryDark = Color(0xFF93C5FD)
-val OnPrimaryDark = Color(0xFF1E3A8A)
-val PrimaryContainerDark = Color(0xFF1E40AF)
-val OnPrimaryContainerDark = Color(0xFFDBEAFE)
+// Day
+internal val BahiRed = Color(0xFF9E1B32)
+internal val PenBlue = Color(0xFF24359A)
+internal val Ink = Color(0xFF17203D)
+internal val InkMuted = Color(0xFF4A5373)
+internal val Milk = Color(0xFFF5F8F7)
+internal val Paper = Color(0xFFFFFFFF)
+internal val RuleBlue = Color(0xFFC9D3E3)
+internal val Shade = Color(0xFFE9EEF0)
+internal val PakkaGreen = Color(0xFF1B6B45)
+internal val Haldi = Color(0xFFF4B70A)
 
-// Secondary: Teal / Fresh Mint
-val SecondaryLight = Color(0xFF0D9488)
-val OnSecondaryLight = Color(0xFFFFFFFF)
-val SecondaryContainerLight = Color(0xFFCCFBF1)
-val OnSecondaryContainerLight = Color(0xFF115E59)
-
-val SecondaryDark = Color(0xFF5EEAD4)
-val OnSecondaryDark = Color(0xFF115E59)
-val SecondaryContainerDark = Color(0xFF0D9488)
-val OnSecondaryContainerDark = Color(0xFFCCFBF1)
-
-// Warning / Dispute Accent: Amber
-val DisputeYellow = Color(0xFFF59E0B)
-val OnDisputeYellow = Color(0xFF78350F)
-
-// High-contrast Neutrals for 5:30 AM readability
-val BackgroundLight = Color(0xFFF8FAFC)
-val SurfaceLight = Color(0xFFFFFFFF)
-val TextPrimaryLight = Color(0xFF0F172A)
-val TextSecondaryLight = Color(0xFF475569)
-
-val BackgroundDark = Color(0xFF0F172A)
-val SurfaceDark = Color(0xFF1E293B)
-val TextPrimaryDark = Color(0xFFF8FAFC)
-val TextSecondaryDark = Color(0xFF94A3B8)
+// Before dawn
+internal val NightCover = Color(0xFF7C1427)
+internal val NightPage = Color(0xFF151B36)
+internal val NightRaised = Color(0xFF1F2750)
+internal val NightRule = Color(0xFF3A4576)
+internal val NightMuted = Color(0xFFB9C3E4)
+internal val NightMilk = Color(0xFFF6F9F4)
+internal val NightPen = Color(0xFFB4C2FF)
+internal val NightGreen = Color(0xFF7FD6A4)
+internal val NightHaldi = Color(0xFFFFC933)

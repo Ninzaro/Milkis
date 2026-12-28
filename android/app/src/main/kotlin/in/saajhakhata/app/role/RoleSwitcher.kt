@@ -90,9 +90,8 @@ fun RoleSwitcherBottomSheet(
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                         } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        shape = MaterialTheme.shapes.small
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        }
                     ) {
                         Row(
                             modifier = Modifier

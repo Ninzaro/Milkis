@@ -560,6 +560,35 @@ class SyncEngineTest {
         coVerify { paymentDao.upsertAll(match { it.single().postedAt == 86_400_000L && it.single().amountPaise == 5000L }) }
     }
 
+    @Test
+    fun `writing a delivery again replaces the first one, also in the stock`() = runTest {
+        val milk = ItemEntity(itemId, tenantId, "milk", "Milk", "L", 500, 6000, stockQtyMilli = 10_000)
+        val first = LedgerEntryEntity(
+            id = "first", tenantId = tenantId, debtorId = debtorId, itemId = itemId, serviceDate = "2026-12-28",
+            qtyMilli = 1000, ratePaise = 6000, amountPaise = 6000, clientUuid = "first"
+        )
+        coEvery { ledgerEntryDao.findLiveByDebtorItemAndDate(tenantId, debtorId, itemId, "2026-12-28") } returns first
+        coEvery { itemDao.findById(tenantId, itemId) } returnsMany listOf(milk, milk.copy(stockQtyMilli = 11_000))
+
+        syncEngine.recordActualOptimistic(tenantId, debtorId, itemId, "2026-12-28", 1500)
+
+        coVerify { ledgerEntryDao.supersede("first", any()) }
+        coVerify { itemDao.updateStock(tenantId, itemId, 11_000) }
+        coVerify { itemDao.updateStock(tenantId, itemId, 9_500) }
+    }
+
+    @Test
+    fun `a delivery the home has answered is not replaced on the phone`() = runTest {
+        coEvery { ledgerEntryDao.findLiveByDebtorItemAndDate(any(), any(), any(), any()) } returns LedgerEntryEntity(
+            id = "first", tenantId = tenantId, debtorId = debtorId, itemId = itemId, serviceDate = "2026-12-28",
+            qtyMilli = 1000, ratePaise = 6000, amountPaise = 6000, clientUuid = "first",
+            confirmState = LedgerEntryEntity.STATE_CONFIRMED
+        )
+        coEvery { itemDao.findById(tenantId, itemId) } returns null
+        syncEngine.recordActualOptimistic(tenantId, debtorId, itemId, "2026-12-28", 1500)
+        coVerify(exactly = 0) { ledgerEntryDao.supersede(any(), any()) }
+    }
+
     private fun event(op: String, rowPk: String, payload: String) =
         SyncEventDto(rev = 8, visibility = "DEBTOR", op = op, row_pk = rowPk, payload = Json.parseToJsonElement(payload))
 

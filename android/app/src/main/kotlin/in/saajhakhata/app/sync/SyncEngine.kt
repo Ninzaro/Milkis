@@ -67,8 +67,17 @@ class SyncEngine(
         val clientUuid = UuidV7.newString()
         val now = System.currentTimeMillis()
 
+        // Written again before the home answered: the new quantity replaces the old one, as it will on the server
+        ledgerEntryDao.findLiveByDebtorItemAndDate(tenantId, debtorId, itemId, serviceDate)
+            ?.takeIf { it.clientUuid != null && it.confirmState in UNANSWERED }
+            ?.let { old ->
+                restoreStock(tenantId, old)
+                ledgerEntryDao.supersede(old.id, now)
+            }
+
         // Read rate from cached catalog item
         val item = itemDao.findById(tenantId, itemId)
+        item?.stockQtyMilli?.let { itemDao.updateStock(tenantId, itemId, maxOf(0L, it - qtyMilli)) }
         val ratePaise = item?.defaultRatePaise ?: 0L
         val amountPaise = if (ratePaise > 0L) {
             MoneyMath.amountPaise(qtyMilli, ratePaise)
@@ -844,6 +853,7 @@ class SyncEngine(
 
     companion object {
         private const val PUSH_BATCH = 200
+        private val UNANSWERED = setOf(LedgerEntryEntity.STATE_PENDING, "PENDING_CONFIRM")
         private val json = Json { ignoreUnknownKeys = true }
 
         @Volatile

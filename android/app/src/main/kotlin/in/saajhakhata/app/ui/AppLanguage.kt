@@ -3,6 +3,8 @@ package `in`.saajhakhata.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,7 +38,10 @@ object AppLanguage {
 @Composable
 fun LanguageButton() {
     val activity = LocalContext.current as? Activity ?: return
-    TextButton(onClick = { AppLanguage.switch(activity) }) {
+    TextButton(
+        onClick = { AppLanguage.switch(activity) },
+        colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current) // also stands on the red cover
+    ) {
         Text(stringResource(R.string.other_language), style = MaterialTheme.typography.titleMedium)
     }
 }

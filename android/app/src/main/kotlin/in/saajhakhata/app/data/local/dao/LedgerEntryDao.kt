@@ -301,6 +301,20 @@ interface LedgerEntryDao {
 
     @Query("DELETE FROM ledger_entry WHERE tenant_id = :tenantId")
     suspend fun clearForTenant(tenantId: String)
+
+    /** What was really delivered on these days, to learn each home's usual quantity. */
+    @Query("""
+        SELECT * FROM ledger_entry 
+        WHERE tenant_id = :tenantId 
+          AND service_date >= :startDate 
+          AND service_date < :beforeDate 
+          AND confirm_state NOT IN ('VOIDED', 'SUPERSEDED')
+          AND sync_status != 'CONFLICT'
+    """)
+    fun observeLiveBefore(tenantId: String, startDate: String, beforeDate: String): Flow<List<LedgerEntryEntity>>
+
+    @Query("SELECT * FROM ledger_entry WHERE tenant_id = :tenantId AND confirm_state = 'DISPUTED' ORDER BY service_date")
+    fun observeDisputed(tenantId: String): Flow<List<LedgerEntryEntity>>
 }
 
 data class DailySalesTuple(
