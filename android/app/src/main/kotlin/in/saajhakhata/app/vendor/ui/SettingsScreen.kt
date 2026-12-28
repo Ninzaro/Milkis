@@ -206,7 +206,7 @@ fun VendorSettingsScreen(
                                     }
                                 }
 
-                                    if (!isActive) {
+                                if (!isActive) {
                                     Text(
                                         text = stringResource(R.string.helper_status_revoked),
                                         style = MaterialTheme.typography.bodyMedium,

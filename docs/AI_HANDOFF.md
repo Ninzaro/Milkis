@@ -44,7 +44,7 @@ The repository has been initialized from scratch and built through **PR 1 to PR 
 - **Catalog**: [ItemController.kt](file:///d:/Coding/Milkis/backend/app-api/src/main/kotlin/in/saajhakhata/api/item/ItemController.kt) for creating and updating tenant catalog items with step units, aliases, and default rates.
 
 ### 1.6 Android Design System & Dual-Role Shells (PR 6 & PR 7)
-- **Design System**: [Theme.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Theme.kt), [Color.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Color.kt) (including `DisputeYellow`), and [Type.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Type.kt) in `android/core/design`.
+- **Design System**: [Theme.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Theme.kt), [Color.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Color.kt), and [Type.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Type.kt) in `android/core/design`.
 - **Localization**: Bilingual strings in [values/strings.xml](file:///d:/Coding/Milkis/android/app/src/main/res/values/strings.xml) and [values-hi/strings.xml](file:///d:/Coding/Milkis/android/app/src/main/res/values-hi/strings.xml).
 - **App Lock**: `security/AppLock.kt` asks vendors for the fingerprint or phone lock, or a 4-digit PIN (`security/Pin.kt`) when the phone has no lock.
 - **Login Flow**: `auth/ui/LoginScreen.kt`, `auth/GoogleLogin.kt` and `auth/AuthViewModel.kt`. Owners use Google; homes and helpers open a link or QR (`link/`). No OTP in the app.
@@ -301,7 +301,7 @@ flowchart TD
 
 #### App Configuration & Theme
 - [android/app/build.gradle.kts](file:///d:/Coding/Milkis/android/app/build.gradle.kts): Android build configuration with Compose, Room, Retrofit, and WorkManager dependencies.
-- [Theme.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Theme.kt) & [Color.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Color.kt): Material 3 design system tokens, typography, and status colors (e.g. `DisputeYellow`).
+- [Theme.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Theme.kt) & [Color.kt](file:///d:/Coding/Milkis/android/core/design/src/main/kotlin/in/saajhakhata/core/design/theme/Color.kt): Material 3 design system tokens, typography, `Book.colors` (written, agreed, questioned, holiday), night mode and `CoverTheme` for the red login and lock screens.
 - [strings.xml](file:///d:/Coding/Milkis/android/app/src/main/res/values/strings.xml) & [values-hi/strings.xml](file:///d:/Coding/Milkis/android/app/src/main/res/values-hi/strings.xml): Complete English and Hindi UI string resources.
 
 #### Local Persistence & Room
@@ -325,8 +325,10 @@ flowchart TD
 - `auth/AuthViewModel.kt`: Google login, first dairy, and opening a login link.
 - `auth/ui/LoginScreen.kt`: login screen and dairy name screen.
 - [RoleSwitcher.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/role/RoleSwitcher.kt): Modal bottom sheet enabling dual-role users (e.g. vendor in morning, household customer in evening) to switch active tenants and roles.
-- [VendorShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/vendor/VendorShell.kt): Scaffold with 4 tabs (Route, Khata, Collect, Settings). `VendorRouteScreen` is fully reactive, observing local Room `debtorDao`, `itemDao`, and `ledgerEntryDao`, rendering delivery cards, Latin-numeral step counters, and optimistic actual entry recording via `SyncEngine`. Observes local sync mutations and conflict counts.
-- [HouseholdShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/household/HouseholdShell.kt): Household view featuring today's delivery status, month-to-date dues, giant confirm button, per-line dispute action, and vacation actions.
+- [VendorShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/vendor/VendorShell.kt): The four tabs and the pages that open over them. The screens are in `vendor/ui/`: `RoundScreen`, `KhataScreen`, `CustomerBookScreen`, `CollectScreen`, `ShopScreen`, `SalesScreen`, `VendorProductsScreen`, `SettingsScreen`.
+- `book/`: `RoundModel` (which door is next, usual quantities) and `MonthModel` are plain, tested Kotlin. `MonthBook` draws the month page for both sides.
+- `ui/BookUi.kt`: cover, ruled row, buttons, quantity stepper. `ui/Clock.kt`: screens roll over at midnight.
+- [HouseholdShell.kt](file:///d:/Coding/Milkis/android/app/src/main/kotlin/in/saajhakhata/app/household/HouseholdShell.kt): Today's line with one confirm button, last five days, month page, holidays and orders, amount due.
 
 ---
 
